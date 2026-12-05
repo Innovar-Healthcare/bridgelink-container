@@ -428,7 +428,8 @@ not become ready. RAW and METADATA storage turn recovery off, but they keep no t
 content.
 
 From BridgeLink 27.3.0, the server setting `server.messagerecovery.enabled` turns recovery off while
-channels keep DEVELOPMENT or PRODUCTION storage. Set it on every pod through `extraEnv`:
+channels keep DEVELOPMENT or PRODUCTION storage. Set it on every pod through `extraEnv`, or as
+`MP_SERVER_MESSAGERECOVERY_ENABLED: "false"` under `bridgelink.environment`:
 
 ```yaml
 bridgelink:
@@ -439,8 +440,10 @@ bridgelink:
 
 Every server must set it: one without it brings the duplicates back whenever one of its channels
 starts. Messages a stopped or crashed pod left unfinished are then not recovered by anyone; they stay
-in message history marked incomplete, and the Data Pruner does not remove them. An image before
-27.3.0 ignores the variable, so keep RAW or METADATA storage until every pod runs 27.3.0 or later.
+in message history marked incomplete, and the Data Pruner does not remove them. Internal queues must
+still be off: with the setting false, a channel deployed with a queue on logs a warning. A BridgeLink
+release before 27.3.0 ignores the setting, so keep RAW or METADATA storage until every pod runs
+27.3.0 or later.
 
 Either way:
 
