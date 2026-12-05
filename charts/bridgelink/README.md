@@ -1,6 +1,6 @@
 # bridgelink
 
-![Version: 0.11.0](https://img.shields.io/badge/Version-0.11.0-informational?style=flat-square)
+![Version: 0.11.1](https://img.shields.io/badge/Version-0.11.1-informational?style=flat-square)
 ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square)
 ![AppVersion: 26.9.0](https://img.shields.io/badge/AppVersion-26.9.0-informational?style=flat-square)
 
@@ -41,7 +41,7 @@ SERVER_ID=$(uuidgen | tr '[:upper:]' '[:lower:]')
 echo "$SERVER_ID"
 
 # Install the chart
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.11.0 \
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.11.1 \
   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID"
 ```
 
@@ -63,7 +63,7 @@ bridgelink:
 ```
 
 ```bash
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.11.0 -f values.yaml
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.11.1 -f values.yaml
 ```
 
 ### From a checkout
@@ -236,7 +236,7 @@ helm uninstall bridgelink
 > release's BridgeLink service:
 >
 > ```bash
-> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.11.0 \
+> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.11.1 \
 >   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID" \
 >   --set webadmin.enabled=true --set webadmin.acceptLicense=true
 > ```
@@ -419,13 +419,30 @@ Several BridgeLink servers can share one database. Give them one shared server I
 |---|---|---|
 | Adding and removing servers | At any time, with no new IDs. Suits autoscaling. | A fixed set of servers. Each keeps its ID for life. |
 | License | One ID on the license | Every server's ID on the license |
-| Message storage (BridgeLink 26.9.0) | RAW or METADATA on every channel | Any mode |
+| Message recovery and storage | Message recovery off on every server. From BridgeLink 27.3.0, set `MP_SERVER_MESSAGERECOVERY_ENABLED=false` and keep any storage mode. Before 27.3.0, RAW or METADATA storage on every channel. | On, with any storage mode |
 | Internal queues (source and destination) | Off. Use the Work Queue for work that has to wait. | Allowed. Each server sends its own queued messages. |
 | A server stops partway through messages | Those messages are not recovered. A sender that waits for an acknowledgement, as MLLP senders do, sends them again. | They wait until a server with that ID starts again. If none ever does, for example after a scale-in, they stay unprocessed. |
 
-The storage rule for a shared ID exists because, with DEVELOPMENT or PRODUCTION storage, each server
-that starts recovers the ID's unfinished messages, including messages the other servers are still
-processing. They are processed twice, and under load the new server does not become ready.
+Message recovery has to be off with a shared ID because, whenever a channel starts on a server (a new
+server, a restart or a redeploy), recovery picks up the ID's unfinished messages, including messages
+the other servers are still processing. They are processed twice, and under load the new server does
+not become ready. RAW and METADATA storage turn recovery off, but they keep no transformed or sent
+content.
+
+From BridgeLink 27.3.0, the server setting `server.messagerecovery.enabled` turns recovery off while
+channels keep DEVELOPMENT or PRODUCTION storage. Set it on every pod through `extraEnv`:
+
+```yaml
+bridgelink:
+  extraEnv:
+    - name: MP_SERVER_MESSAGERECOVERY_ENABLED
+      value: "false"
+```
+
+Every server must set it: one without it brings the duplicates back whenever one of its channels
+starts. Messages a stopped or crashed pod left unfinished are then not recovered by anyone; they stay
+in message history marked incomplete, and the Data Pruner does not remove them. An image before
+27.3.0 ignores the variable, so keep RAW or METADATA storage until every pod runs 27.3.0 or later.
 
 Either way:
 
