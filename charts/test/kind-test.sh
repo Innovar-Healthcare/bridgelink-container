@@ -497,7 +497,7 @@ LEAKS="$(k get deploy,configmap -o yaml | grep -cF -- "$METRICS_TOKEN")"
   || bad "the metrics token: secretKeyRef '$REF', found in plain text $LEAKS times in Deployments and ConfigMaps"
 # What the server reads. The hardened image has no shell or grep, and its conf folder is on no
 # volume a helper pod could mount, so only the Rocky image is read.
-if [[ "$BL_TAG" == *-dhi ]]; then
+if [[ "$BL_TAG" == *-dhi* ]]; then
   echo "  SKIP: mirth.properties not read: the hardened image ($BL_TAG) has no grep to read it with"
 else
   PROPS=/opt/bridgelink/conf/mirth.properties
