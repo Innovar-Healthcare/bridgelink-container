@@ -101,6 +101,11 @@ spec:
               containerPort: {{ .containerPort }}
               protocol: {{ .protocol | default "TCP" }}
             {{- end }}
+            {{- if .Values.bridgelink.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ .Values.bridgelink.metrics.port }}
+              protocol: TCP
+            {{- end }}
           volumeMounts:
             - name: appdata
               mountPath: /opt/bridgelink/appdata
@@ -133,6 +138,15 @@ spec:
             {{- end }}
             {{- end }}
             {{- $skip := concat $extra (list "MP_DATABASE_URL" "MP_DATABASE_USERNAME" "MP_DATABASE_PASSWORD" "MP_KEYSTORE_STOREPASS" "MP_KEYSTORE_KEYPASS") }}
+            {{- $metrics := .Values.bridgelink.metrics }}
+            {{- if $metrics.enabled }}
+            {{- /* The scrape token, like the passwords, only ever from a Secret: a plain value in
+            environment is never rendered beside it. */}}
+            {{- if and $metrics.tokenRequired (not (has "MP_PROMETHEUS_METRICS_TOKEN" $extra)) }}
+            {{- include "bridgelink.credentialEnv" (list "MP_PROMETHEUS_METRICS_TOKEN" (dict "secret" $metrics.token.existingSecret "key" $metrics.token.key)) | nindent 12 }}
+            {{- end }}
+            {{- $skip = append $skip "MP_PROMETHEUS_METRICS_TOKEN" }}
+            {{- end }}
             {{- /* SERVER_ID goes back in resolved, so it keeps its sorted position and an upgrade
             that does not set it renders the same pod template as before. Not evaluated when
             extraEnv supplies it: the helper fails a new install that has no ID. */}}
@@ -144,6 +158,21 @@ spec:
             {{- if not (has "MP_VMOPTIONS" $extra) }}
             {{- with include "bridgelink.vmoptions" . }}
             {{- $_ := set $env "MP_VMOPTIONS" . }}
+            {{- end }}
+            {{- end }}
+            {{- /* The metrics settings replace an environment key of the same name; extraEnv still wins. */}}
+            {{- if $metrics.enabled }}
+            {{- $set := dict "MP_PROMETHEUS_METRICS_ENABLED" "true" "MP_PROMETHEUS_METRICS_PORT" (toString $metrics.port) }}
+            {{- if not $metrics.tokenRequired }}
+            {{- $_ := set $set "MP_PROMETHEUS_METRICS_TOKEN_REQUIRED" "false" }}
+            {{- else }}
+            {{- /* Required is the plugin's default; tokenRequired decides it, not environment. */}}
+            {{- $_ := unset $env "MP_PROMETHEUS_METRICS_TOKEN_REQUIRED" }}
+            {{- end }}
+            {{- range $key, $value := $set }}
+            {{- if not (has $key $extra) }}
+            {{- $_ := set $env $key $value }}
+            {{- end }}
             {{- end }}
             {{- end }}
             {{- /* Keys resolved above are skipped here to avoid duplicates. */}}

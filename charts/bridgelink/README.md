@@ -1,6 +1,6 @@
 # bridgelink
 
-![Version: 0.11.1](https://img.shields.io/badge/Version-0.11.1-informational?style=flat-square)
+![Version: 0.12.0](https://img.shields.io/badge/Version-0.12.0-informational?style=flat-square)
 ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square)
 ![AppVersion: 26.9.0](https://img.shields.io/badge/AppVersion-26.9.0-informational?style=flat-square)
 
@@ -41,7 +41,7 @@ SERVER_ID=$(uuidgen | tr '[:upper:]' '[:lower:]')
 echo "$SERVER_ID"
 
 # Install the chart
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.11.1 \
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.0 \
   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID"
 ```
 
@@ -63,7 +63,7 @@ bridgelink:
 ```
 
 ```bash
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.11.1 -f values.yaml
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.0 -f values.yaml
 ```
 
 ### From a checkout
@@ -236,7 +236,7 @@ helm uninstall bridgelink
 > release's BridgeLink service:
 >
 > ```bash
-> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.11.1 \
+> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.0 \
 >   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID" \
 >   --set webadmin.enabled=true --set webadmin.acceptLicense=true
 > ```
@@ -282,7 +282,8 @@ helm uninstall bridgelink
 
 4. **Network exposure**: the BridgeLink and WebAdmin Services are `ClusterIP` by default, so the
    admin API is not reachable from outside the cluster until you choose how. See
-   [Exposing BridgeLink](#exposing-bridgelink).
+   [Exposing BridgeLink](#exposing-bridgelink). The metrics Service is always `ClusterIP`; see
+   [Metrics](#metrics).
 
 ## Architecture
 
@@ -293,9 +294,10 @@ This chart deploys:
   is false)
 - A Secret holding the database and keystore passwords (unless you supply your own)
 - Optionally: a listener Service for channel ports, a ServiceAccount, the bundled PostgreSQL (on by
-  default, for evaluation), and WebAdmin
+  default, for evaluation), WebAdmin, and a metrics Service with a Prometheus Operator
+  ServiceMonitor
 
-It creates no Ingress, RBAC roles or metrics endpoints.
+It creates no Ingress or RBAC roles. For metrics, see [Metrics](#metrics).
 
 ## Replicas and upgrades
 
@@ -756,6 +758,63 @@ curl -k -u admin:<password> -H 'X-Requested-With: XMLHttpRequest' -H 'Accept: ap
   https://<host>:8443/api/extensions/plugins
 ```
 
+## Metrics
+
+The Prometheus Metrics plugin serves BridgeLink's figures for Prometheus on a port of its own. The
+`bridgelink.metrics` block turns that port on, adds it to the BridgeLink container as `metrics`, and
+puts it on a Service of its own, `<release>-bridgelink-metrics`. It can also create a
+ServiceMonitor, so a Prometheus run by the
+[Prometheus Operator](https://prometheus-operator.dev) finds the port by itself.
+
+**The plugin must be installed and licensed.** Install its zip as in [Plugins](#plugins), and
+license it against the server ID. BridgeLink 27.3 is the first release the plugin supports. Without
+the plugin, BridgeLink starts normally and Prometheus shows the target as down. Installed but not
+licensed, every scrape gets HTTP 403.
+
+Create a Secret holding the scrape token, then turn on the block:
+
+```bash
+kubectl create secret generic bridgelink-metrics \
+  --from-literal=token="$(openssl rand -hex 24)"
+```
+
+```yaml
+bridgelink:
+  metrics:
+    enabled: true
+    token:
+      existingSecret: bridgelink-metrics
+    serviceMonitor:
+      enabled: true
+      labels:
+        release: kube-prometheus-stack   # whatever your Prometheus selects ServiceMonitors by
+      interval: 30s
+```
+
+- **The metrics Service is always `ClusterIP`**, whatever type the BridgeLink Service is, so the
+  port never leaves the cluster. It speaks plain HTTP. Do not add the port with `extraPorts`
+  instead: that puts it on the BridgeLink Service, which may be a public load balancer.
+- **The token comes only from a Secret**, never from a value in plain text: a plain
+  `MP_PROMETHEUS_METRICS_TOKEN` in `bridgelink.environment` is ignored, and one in
+  `bridgelink.extraEnv` fails the install. The ServiceMonitor sends it as a bearer token from the
+  same Secret. To run the port without a token, set
+  `bridgelink.metrics.tokenRequired: false` and leave `token.existingSecret` empty; turning metrics
+  on with neither fails the install with a message.
+- **A changed token needs a restart**, because a variable read from a Secret is set only when the
+  container starts: `kubectl rollout restart deployment/<release>-bridgelink-bl`.
+- **Set the port with `bridgelink.metrics.port`** (default 9140). It is the container port and the
+  Service port. Setting `MP_PROMETHEUS_METRICS_PORT` in `bridgelink.extraEnv` fails the install,
+  because the Service would then point at a port the plugin is not listening on. The block sets
+  `MP_PROMETHEUS_METRICS_ENABLED`, `MP_PROMETHEUS_METRICS_PORT` and
+  `MP_PROMETHEUS_METRICS_TOKEN_REQUIRED` itself, replacing the same keys in `bridgelink.environment`.
+- **The plugin's other settings stay `MP_` variables**, such as `MP_PROMETHEUS_METRICS_HOST`, set
+  under `bridgelink.extraEnv` or `bridgelink.environment`; see
+  [Environment Variables](#environment-variables).
+- **A cluster without the Prometheus Operator must leave `serviceMonitor.enabled` off.** The chart
+  does not check for it, so the install fails with Kubernetes' own error about the unknown
+  ServiceMonitor type. Point your own scrape configuration at the metrics Service instead.
+- Turning metrics on or off changes the pod, so BridgeLink restarts on that upgrade.
+
 ## Pod Security
 
 The BridgeLink and WebAdmin pods meet the Kubernetes "restricted" Pod Security Standard with both
@@ -919,6 +978,16 @@ not apply.
 | bridgelink.listenerService.loadBalancerSourceRanges | list | `[]` | Client CIDRs allowed to reach the listener load balancer. Used only when `type` is LoadBalancer. |
 | bridgelink.listenerService.type | string | `"ClusterIP"` | Service type for the listener Service: ClusterIP, NodePort or LoadBalancer |
 | bridgelink.livenessProbe | object | `{"failureThreshold":3,"httpGet":{"httpHeaders":[{"name":"X-Requested-With","value":"kube-probe"}],"path":"/api/server/version","port":"https","scheme":"HTTPS"},"periodSeconds":20,"timeoutSeconds":5}` | Liveness probe. Enabled by default: it is a plain HTTPS GET and works against any image. Restarts the pod only when the API stops answering at all.  Deliberately /api/server/version, NOT /api/server/status. When the database goes away, getStatus() calls isDatabaseRunning() -> testDatabase(), which blocks on the connection pool, so /status does not return UNAVAILABLE — it HANGS (measured: no response in 10s, while /version answered 200 in 73ms on the same server; tracked as a Core defect). A liveness probe pointed at /status would therefore time out and restart the pod after failureThreshold x periodSeconds of any database outage, which is exactly what liveness must not do: a restart does not fix a database. /version reads an in-memory value and needs no authentication (@DontCheckAuthorized), so it answers iff the JVM and Jetty are actually serving.  kubelet does not verify the certificate on an HTTPS probe, so the self-signed keystore needs no configuration. The X-Requested-With header is required (server.api.require-requested-with, default true) — without it the endpoint returns HTTP 400 even though it needs no authentication. |
+| bridgelink.metrics.enabled | bool | `false` | Turn on the plugin's metrics port, add it to the BridgeLink container as `metrics`, and create the `<release>-bridgelink-metrics` Service. Changes the pod, so BridgeLink restarts on upgrade. |
+| bridgelink.metrics.port | int | `9140` | Port the plugin listens on, used as the container port and the Service port. Must not be 8443, 8080 or an `extraPorts` port. Set it here, not with `MP_PROMETHEUS_METRICS_PORT` in `extraEnv`. |
+| bridgelink.metrics.service.annotations | object | `{}` | Annotations for the metrics Service. The Service is always ClusterIP. |
+| bridgelink.metrics.serviceMonitor.enabled | bool | `false` | Create a Prometheus Operator ServiceMonitor that scrapes the metrics Service. Needs the ServiceMonitor type in the cluster; leave it off where the Prometheus Operator is not installed. |
+| bridgelink.metrics.serviceMonitor.interval | string | `""` | Scrape interval, for example `30s`. Empty uses the Prometheus default. |
+| bridgelink.metrics.serviceMonitor.labels | object | `{}` | Extra labels for the ServiceMonitor, for the label selector of your Prometheus (for example `release: kube-prometheus-stack`) |
+| bridgelink.metrics.serviceMonitor.scrapeTimeout | string | `""` | Scrape timeout, for example `10s`. Empty uses the Prometheus default. |
+| bridgelink.metrics.token.existingSecret | string | `""` | Name of an existing Secret holding the scrape token. Required while `tokenRequired` is true. The token reaches BridgeLink only from this Secret, never from a value in plain text. |
+| bridgelink.metrics.token.key | string | `"token"` | Key in `existingSecret` that holds the token |
+| bridgelink.metrics.tokenRequired | bool | `true` | Require the token on every scrape. Set to false, with no `token.existingSecret`, only to choose to run the metrics port without a token. |
 | bridgelink.nodeSelector | object | `{}` | Node selector for BridgeLink pods |
 | bridgelink.persistence.accessModes | list | `["ReadWriteOnce"]` | Access modes for the claim. `ReadWriteOnce` suits EBS; EFS also allows `ReadWriteMany`. |
 | bridgelink.persistence.enabled | bool | `true` | Keep appdata on a PersistentVolumeClaim, so the keystore survives pod replacement (node drains, upgrades, Karpenter consolidation). With `false`, appdata is an emptyDir and a replaced pod starts with a new key unless `keystore.existingSecret` is set. |
@@ -1014,6 +1083,8 @@ The image reads:
 - `ALLOW_INSECURE`: `"true"` skips certificate and hostname checks on every download above.
 - `BL_HEALTH_ALWAYS_STATUS`: `"true"` makes the readiness probe keep checking the server's status
   after the first success. See the probe notes in `values.yaml` before you set it.
+- `MP_PROMETHEUS_METRICS_*`: the Prometheus Metrics plugin's settings. Turn the plugin's port on,
+  and set its port and token, with `bridgelink.metrics`; see [Metrics](#metrics).
 
 ## Memory
 
