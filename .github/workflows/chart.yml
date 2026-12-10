@@ -85,7 +85,158 @@ jobs:
 
       - name: helm template (defaults)
         run: helm template bl charts/bridgelink $SID > /tmp/rendered.yaml
-  
+
+      - name: With the metrics block off, the chart renders what the base branch renders
+        # Every existing release upgrades onto this chart, so with the new block off nothing it
+        # renders may change. The chart version and the BridgeLink release are left out (the chart
+        # and version labels, and the image tag, pinned on both sides), so a routine version bump
+        # passes. A pull request that changes the default render on purpose fails here, and the
+        # diff it prints is what its reviewer weighs.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          git worktree add --detach /tmp/base "$BASE" >/dev/null 2>&1
+          printf 'bridgelink:\n  extraPorts:\n    - {name: mllp-adt, containerPort: 6661}\n    - {name: syslog, containerPort: 5514, port: 514, protocol: UDP}\n' > /tmp/off-ports.yaml
+          VERSIONED='helm.sh/chart:|app.kubernetes.io/version:'
+          for extra in "" "-f /tmp/off-ports.yaml --set webadmin.enabled=true --set webadmin.acceptLicense=true"; do
+            # shellcheck disable=SC2086  # extra is a list of flags
+            helm template bl /tmp/base/charts/bridgelink $SID --set bridgelink.image.tag=same $extra \
+              | grep -vE "$VERSIONED" > /tmp/off-base.yaml
+            # shellcheck disable=SC2086
+            helm template bl charts/bridgelink $SID --set bridgelink.image.tag=same $extra \
+              | grep -vE "$VERSIONED" > /tmp/off-head.yaml
+            diff -u /tmp/off-base.yaml /tmp/off-head.yaml \
+              || { echo "::error::with the metrics block off, the render differs from $BASE (${extra:-defaults})"; exit 1; }
+          done
+          git worktree remove --force /tmp/base
+          echo "with the metrics block off, the chart renders what $BASE renders"
+
+      - name: The metrics block puts the metrics port on a Service of its own
+        run: |
+          set -euo pipefail
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+          # Off by default: no metrics Service and no ServiceMonitor.
+          python3 - <<'PY'
+          import yaml
+          docs = [d for d in yaml.safe_load_all(open('/tmp/rendered.yaml')) if d]
+          assert not [d for d in docs if d['kind'] == 'ServiceMonitor'], 'a ServiceMonitor renders by default'
+          assert 'bl-bridgelink-metrics' not in [d['metadata']['name'] for d in docs], 'a metrics Service renders by default'
+          print('no metrics Service or ServiceMonitor by default')
+          PY
+          M=(--set bridgelink.metrics.enabled=true --set bridgelink.metrics.token.existingSecret=bl-metrics)
+          T() { out="$1"; shift; helm template bl charts/bridgelink $SID "$@" > "/tmp/m-$out.yaml"; }
+          T on "${M[@]}"
+          T lb "${M[@]}" --set bridgelink.service.type=LoadBalancer
+          T sm "${M[@]}" --set bridgelink.metrics.serviceMonitor.enabled=true \
+            --set-string bridgelink.metrics.serviceMonitor.labels.release=kps
+          T notoken --set bridgelink.metrics.enabled=true --set bridgelink.metrics.tokenRequired=false \
+            --set bridgelink.metrics.serviceMonitor.enabled=true
+          T plain "${M[@]}" --set-string 'bridgelink.environment.MP_PROMETHEUS_METRICS_TOKEN=plain-Tok#1'
+          T host "${M[@]}" --set-json 'bridgelink.extraEnv=[{"name":"MP_PROMETHEUS_METRICS_HOST","value":"127.0.0.1"}]'
+          python3 - <<'PY'
+          import yaml
+          def load(name):
+              docs = [d for d in yaml.safe_load_all(open(f'/tmp/m-{name}.yaml')) if d]
+              svcs = {d['metadata']['name']: d for d in docs if d['kind'] == 'Service'}
+              dep = next(d for d in docs if d['kind'] == 'Deployment' and d['metadata']['name'] == 'bl-bridgelink-bl')
+              return svcs, dep['spec']['template'], [d for d in docs if d['kind'] == 'ServiceMonitor'], docs
+          def ports(svc):
+              return [(p['name'], p['port'], p['targetPort'], p['protocol']) for p in svc['spec']['ports']]
+          def env(pod):
+              names = [e['name'] for e in pod['spec']['containers'][0]['env']]
+              assert len(names) == len(set(names)), f'duplicate env names: {names}'
+              return {e['name']: e for e in pod['spec']['containers'][0]['env']}
+          ADMIN = [('https', 8443, 'https', 'TCP'), ('http', 8080, 'http', 'TCP')]
+
+          svcs, pod, sms, _ = load('on')
+          cports = [(p['name'], p['containerPort'], p['protocol']) for p in pod['spec']['containers'][0]['ports']]
+          assert cports == [('https', 8443, 'TCP'), ('http', 8080, 'TCP'), ('metrics', 9140, 'TCP')], f'container ports: {cports}'
+          m, bl = svcs['bl-bridgelink-metrics'], svcs['bl-bridgelink-bl']
+          assert m['spec']['type'] == 'ClusterIP', f"metrics Service is {m['spec']['type']}"
+          assert ports(m) == [('metrics', 9140, 'metrics', 'TCP')], f'metrics Service ports: {ports(m)}'
+          assert m['metadata']['labels'].get('app.kubernetes.io/component') == 'metrics', m['metadata']['labels']
+          assert m['spec']['selector'] == bl['spec']['selector'], 'the metrics Service must select the BridgeLink pod'
+          assert ports(bl) == ADMIN, f'the BridgeLink Service changed: {ports(bl)}'
+          assert 'app.kubernetes.io/component' not in pod['metadata']['labels'], 'the component label must stay off the pod'
+          assert not sms, 'a ServiceMonitor rendered with serviceMonitor.enabled off'
+          e = env(pod)
+          assert e['MP_PROMETHEUS_METRICS_ENABLED'].get('value') == 'true', e.get('MP_PROMETHEUS_METRICS_ENABLED')
+          assert e['MP_PROMETHEUS_METRICS_PORT'].get('value') == '9140', e.get('MP_PROMETHEUS_METRICS_PORT')
+          tok = e['MP_PROMETHEUS_METRICS_TOKEN']
+          assert 'value' not in tok and tok['valueFrom']['secretKeyRef'] == {'name': 'bl-metrics', 'key': 'token'}, tok
+          assert 'MP_PROMETHEUS_METRICS_TOKEN_REQUIRED' not in e
+
+          svcs, _, _, _ = load('lb')
+          assert svcs['bl-bridgelink-bl']['spec']['type'] == 'LoadBalancer' and ports(svcs['bl-bridgelink-bl']) == ADMIN
+          assert svcs['bl-bridgelink-metrics']['spec']['type'] == 'ClusterIP', \
+              'the metrics Service must stay ClusterIP whatever type the BridgeLink Service is'
+
+          svcs, _, sms, _ = load('sm')
+          assert len(sms) == 1, f'{len(sms)} ServiceMonitors, want 1'
+          sm = sms[0]
+          assert sm['apiVersion'] == 'monitoring.coreos.com/v1', sm['apiVersion']
+          assert sm['metadata']['labels'].get('release') == 'kps', 'serviceMonitor.labels must reach the ServiceMonitor'
+          sel = sm['spec']['selector']['matchLabels']
+          picks = lambda s: all(s['metadata']['labels'].get(k) == v for k, v in sel.items())
+          assert picks(svcs['bl-bridgelink-metrics']), f'the ServiceMonitor does not select the metrics Service: {sel}'
+          others = [n for n in svcs if n != 'bl-bridgelink-metrics' and picks(svcs[n])]
+          assert not others, f'the ServiceMonitor also selects {others}'
+          assert len(sm['spec']['endpoints']) == 1, sm['spec']['endpoints']
+          ep = sm['spec']['endpoints'][0]
+          assert (ep['port'], ep['scheme'], ep['path']) == ('metrics', 'http', '/metrics'), ep
+          assert ep.get('authorization') == {'type': 'Bearer', 'credentials': {'name': 'bl-metrics', 'key': 'token'}}, ep
+
+          _, pod, sms, _ = load('notoken')
+          e = env(pod)
+          assert e['MP_PROMETHEUS_METRICS_TOKEN_REQUIRED'].get('value') == 'false', e.get('MP_PROMETHEUS_METRICS_TOKEN_REQUIRED')
+          assert 'MP_PROMETHEUS_METRICS_TOKEN' not in e, 'tokenRequired=false must set no token'
+          assert len(sms) == 1 and 'authorization' not in sms[0]['spec']['endpoints'][0], 'no token, so no authorization'
+
+          _, pod, _, docs = load('plain')
+          assert 'value' not in env(pod)['MP_PROMETHEUS_METRICS_TOKEN'], 'a plain value replaced the token from the Secret'
+          assert 'plain-Tok#1' not in yaml.safe_dump([d for d in docs if d['kind'] != 'Secret']), 'the plain token was rendered'
+
+          _, pod, _, _ = load('host')
+          e = env(pod)
+          assert e['MP_PROMETHEUS_METRICS_HOST']['value'] == '127.0.0.1' and e['MP_PROMETHEUS_METRICS_PORT']['value'] == '9140', \
+              'the plugin\'s other settings must pass through extraEnv beside the chart\'s'
+          print('metrics on: a ClusterIP Service of its own, the token from the Secret, the ServiceMonitor as documented')
+          PY
+          # Each of these must stop the install with a message naming what to change.
+          refused() {   # <text the message must contain> <helm args...>
+            want="$1"; shift
+            if helm template bl charts/bridgelink $SID "$@" > /tmp/m-refused.txt 2>&1; then
+              echo "::error::rendered, but must be refused naming $want: $*"; exit 1
+            fi
+            grep -qF -- "$want" /tmp/m-refused.txt \
+              || { echo "::error::the failure for $* does not name $want"; cat /tmp/m-refused.txt; exit 1; }
+          }
+          ON=(--set bridgelink.metrics.enabled=true)
+          refused bridgelink.metrics.token.existingSecret "${ON[@]}"
+          refused bridgelink.metrics.tokenRequired=false "${ON[@]}"
+          refused bridgelink.metrics "${ON[@]}" --set bridgelink.metrics.tokenRequired=false \
+            --set bridgelink.metrics.token.existingSecret=bl-metrics
+          refused bridgelink.metrics.enabled --set bridgelink.metrics.serviceMonitor.enabled=true
+          refused bridgelink.metrics.port "${M[@]}" --set bridgelink.metrics.port=8443
+          refused bridgelink.metrics.port "${M[@]}" --set bridgelink.metrics.port=8080
+          refused bridgelink.metrics.port "${M[@]}" \
+            --set-json 'bridgelink.extraEnv=[{"name":"MP_PROMETHEUS_METRICS_PORT","value":"9999"}]'
+          refused bridgelink.metrics.token.existingSecret "${M[@]}" \
+            --set-json 'bridgelink.extraEnv=[{"name":"MP_PROMETHEUS_METRICS_TOKEN","value":"plain"}]'
+          refused bridgelink.extraPorts "${M[@]}" --set-json 'bridgelink.extraPorts=[{"name":"metrics","containerPort":6661}]'
+          refused bridgelink.extraPorts "${M[@]}" --set-json 'bridgelink.extraPorts=[{"name":"scrape","containerPort":9140}]'
+          echo "metrics settings that cannot work are refused, each naming what to change"
+          # The schema is strict inside the block too: a misspelt key fails rather than being ignored.
+          for bad in bridgelink.metrics.enabeld=true bridgelink.metrics.token.secret=x \
+                     bridgelink.metrics.serviceMonitor.enable=true; do
+            if helm template bl charts/bridgelink $SID "${M[@]}" --set "$bad" > /tmp/m-typo.txt 2>&1; then
+              echo "::error::the schema accepted the misspelt key in $bad"; exit 1
+            fi
+          done
+          echo "misspelt metrics keys are rejected"
+
       - name: Default probes are safe against any published image
         run: |
           set -euo pipefail
@@ -568,6 +719,9 @@ jobs:
           # too, so a custom loader is needed to see it at all.
           helm template bl charts/bridgelink $SID --set webadmin.enabled=true --set webadmin.acceptLicense=true \
             > /tmp/all.yaml
+          helm template bl charts/bridgelink $SID --set bridgelink.metrics.enabled=true \
+            --set bridgelink.metrics.token.existingSecret=bl-metrics --set bridgelink.metrics.serviceMonitor.enabled=true \
+            > /tmp/metrics-all.yaml
           python3 - <<'PY'
           import yaml
           class Strict(yaml.SafeLoader):
@@ -580,7 +734,7 @@ jobs:
                   raise AssertionError(f'duplicate key(s) {dupes} at rendered line {node.start_mark.line + 1}')
               return dict(yaml.SafeLoader.construct_mapping(loader, node))
           Strict.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, mapping)
-          for path in ('/tmp/rendered.yaml', '/tmp/all.yaml'):
+          for path in ('/tmp/rendered.yaml', '/tmp/all.yaml', '/tmp/metrics-all.yaml'):
               docs = [d for d in yaml.load_all(open(path), Loader=Strict) if d]
               print(f'{path}: {len(docs)} documents, no duplicate keys')
 
@@ -1130,7 +1284,8 @@ jobs:
     # Installs the chart on a real cluster (kind, Kubernetes in Docker) and checks what `helm
     # template` cannot: that BridgeLink becomes Ready, that an upgrade never runs two BridgeLink pods,
     # that encrypted messages stay readable after the pod is replaced, that a channel listener answers
-    # through the listener Service, that the bundled Postgres runs the config the chart ships and
+    # through the listener Service, that the metrics block puts the metrics port on a ClusterIP
+    # Service of its own with the token from a Secret, that the bundled Postgres runs the config the chart ships and
     # refuses passwordless connections, that BridgeLink and WebAdmin are admitted in a namespace
     # enforcing "restricted", against an external database, that a plugin installs from a download
     # URL and from a claim, and that the Services survive a change from LoadBalancer to ClusterIP on
