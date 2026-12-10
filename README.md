@@ -28,6 +28,9 @@
 <a name="supported-tags"></a>
 # Supported tags and respective Dockerfile links [↑](#top)
 
+**BridgeLink 26.12** images are currently available to Innovar customers only, through a private
+registry. Contact Innovar support for access. The tags below are the ones published on Docker Hub.
+
 BridgeLink 26.6.1 and later run on **Java 21** (the embedded Derby database they ship needs it).
 Every earlier release runs on **Java 17** and stays there: a rebuild of an older tag keeps the
 JDK it was released with.
@@ -719,6 +722,9 @@ session or Basic authentication, until the password is changed. The setting behi
 `password.restrictgracesessions = true` in `mirth.properties`, and it applies to any account whose
 password does not meet the password requirements or has expired, not only `admin`. Images for
 earlier releases are not affected.
+
+26.12 images are currently available to Innovar customers only; see
+[Supported tags](#supported-tags).
 
 Change the password with WebAdmin 26.9.0 or later, the Administrator, or the API: read the user's
 `id` from `GET /api/users/current`, then send the new password to `PUT /api/users/{id}/password`
