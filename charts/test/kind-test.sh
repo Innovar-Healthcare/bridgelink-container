@@ -5,6 +5,8 @@
 # it: that BridgeLink becomes ready, that an upgrade never runs two BridgeLink pods at once, that a
 # message stored encrypted stays readable after the pod is replaced (keystore on the claim, then from
 # a Secret), that a channel listener on an extra port answers through the listener Service, that the
+# metrics block puts the metrics port on a ClusterIP Service of its own and its settings, the token
+# from a Secret included, reach mirth.properties, that the
 # bundled PostgreSQL really runs the config the chart ships, that no password is ever in a
 # Deployment, that BridgeLink, with WebAdmin and the standard Kubernetes options set (service
 # account, pull secret, passwords from a Secret of its own, extra volume), runs in a namespace
@@ -442,6 +444,69 @@ GOT="$(api GET "/channels/$LISTENER_ID/messages/1" -H 'Accept: application/json'
 [ "${GOT:-0}" -ge 1 ] && ok "the listener channel received the message" \
   || bad "the message sent through the listener Service is not in the channel"
 kill "$PF_PID" 2>/dev/null; wait "$PF_PID" 2>/dev/null; PF_PID=""
+
+# ---- 5b. metrics port on a Service of its own ---------------------------------------------------
+info "5b. the metrics block opens the metrics port on a ClusterIP Service of its own"
+# The Prometheus Metrics plugin is not installed, since no published image runs a release it
+# supports, so nothing answers on the port. This checks what the chart controls: the container port,
+# a Service that selects the pod and stays inside the cluster, the other Services left as they were,
+# and the settings, the token from a Secret included, reaching mirth.properties. Set on the upgrade
+# only, never in common.yaml: the UPGRADE_FROM chart renders that file, and its schema refuses keys
+# it does not know. The ServiceMonitor stays off, because kind has no ServiceMonitor type.
+METRICS_PORT=9140
+METRICS_SVC="bl-bridgelink-metrics"
+METRICS_TOKEN="kind-test-$RANDOM$RANDOM"   # throwaway, and never printed
+k create secret generic bl-metrics --from-literal=token="$METRICS_TOKEN" >/dev/null
+if h upgrade bl "$CHART" -f "$WORK/common.yaml" ${SETS[@]+"${SETS[@]}"} ${ID_SETS[@]+"${ID_SETS[@]}"} \
+     --set-string bridgelink.resources.requests.cpu=251m --set-string bridgelink.environment.MP_VMOPTIONS=512 \
+     --set bridgelink.persistence.enabled=false --set bridgelink.keystore.existingSecret=bl-keystore \
+     --set-json "bridgelink.extraPorts=[{\"name\":\"http-listen\",\"containerPort\":$LISTEN_PORT}]" \
+     --set bridgelink.listenerService.enabled=true \
+     --set bridgelink.metrics.enabled=true --set bridgelink.metrics.token.existingSecret=bl-metrics \
+     --wait --timeout "$TIMEOUT" >/dev/null 2>"$WORK/metrics.err"; then
+  ok "upgraded with the metrics block on, and BridgeLink Ready"
+else
+  bad "the upgrade turning the metrics block on did not become ready: $(head -c 400 "$WORK/metrics.err")"; dump
+fi
+CPORT="$(k get deploy bl-bridgelink-bl -o jsonpath='{.spec.template.spec.containers[0].ports[?(@.name=="metrics")].containerPort}')"
+[ "$CPORT" = "$METRICS_PORT" ] && ok "the BridgeLink container has a port named metrics on $METRICS_PORT" \
+  || bad "the BridgeLink container's port named metrics is '$CPORT', want $METRICS_PORT"
+GOT="$(k get svc "$METRICS_SVC" -o jsonpath='{.spec.type}|{range .spec.ports[*]}{.name}:{.port}/{.protocol} {end}' 2>&1)"
+[ "$GOT" = "ClusterIP|metrics:$METRICS_PORT/TCP " ] && ok "$METRICS_SVC is ClusterIP with only the metrics port" \
+  || bad "$METRICS_SVC: $GOT"
+# The Service selects the BridgeLink pod when its endpoints are that pod's address. They follow the
+# pod's readiness a moment after the upgrade's --wait returns.
+POD="$(k get pods -l "$BL_SELECTOR" -o jsonpath='{.items[0].metadata.name}')"
+POD_IP="$(k get pod "$POD" -o jsonpath='{.status.podIP}')"
+for _ in $(seq 1 15); do
+  EPS="$(k get endpointslices -l "kubernetes.io/service-name=$METRICS_SVC" -o jsonpath='{.items[*].endpoints[*].addresses[*]}')"
+  [ -n "$POD_IP" ] && [ "$EPS" = "$POD_IP" ] && break
+  sleep 2
+done
+[ -n "$POD_IP" ] && [ "$EPS" = "$POD_IP" ] && ok "$METRICS_SVC selects the BridgeLink pod ($POD_IP)" \
+  || bad "$METRICS_SVC endpoints [$EPS], BridgeLink pod '$POD' at '$POD_IP'"
+MPORTS="$(k get svc bl-bridgelink-bl -o jsonpath='{.spec.ports[*].port}' 2>&1)"
+LPORTS="$(k get svc "$LISTENER_SVC" -o jsonpath='{.spec.ports[*].port}' 2>&1)"
+[ "$MPORTS" = "8443 8080" ] && [ "$LPORTS" = "$LISTEN_PORT" ] \
+  && ok "the BridgeLink and listener Services are unchanged, and neither carries port $METRICS_PORT" \
+  || bad "with metrics on, BridgeLink Service ports [$MPORTS] (want 8443 8080), listener Service [$LPORTS] (want $LISTEN_PORT)"
+REF="$(k get deploy bl-bridgelink-bl -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="MP_PROMETHEUS_METRICS_TOKEN")].valueFrom.secretKeyRef}')"
+LEAKS="$(k get deploy,configmap -o yaml | grep -cF -- "$METRICS_TOKEN")"
+[[ "$REF" == *'"name":"bl-metrics"'* ]] && [[ "$REF" == *'"key":"token"'* ]] && [ "$LEAKS" = "0" ] \
+  && ok "the metrics token reaches the pod from Secret bl-metrics, and is in no Deployment or ConfigMap" \
+  || bad "the metrics token: secretKeyRef '$REF', found in plain text $LEAKS times in Deployments and ConfigMaps"
+# What the server reads. The hardened image has no shell or grep, and its conf folder is on no
+# volume a helper pod could mount, so only the Rocky image is read.
+if [[ "$BL_TAG" == *-dhi ]]; then
+  echo "  SKIP: mirth.properties not read: the hardened image ($BL_TAG) has no grep to read it with"
+else
+  PROPS=/opt/bridgelink/conf/mirth.properties
+  GOT="$(k exec "$POD" -c bridgelink -- grep -cxE "prometheus\.metrics\.(enabled = true|port = $METRICS_PORT)" "$PROPS" 2>&1)"
+  TOK="$(k exec "$POD" -c bridgelink -- grep -cxF "prometheus.metrics.token = $METRICS_TOKEN" "$PROPS" 2>&1)"
+  [ "$GOT" = "2" ] && [ "$TOK" = "1" ] \
+    && ok "mirth.properties has prometheus.metrics.enabled, .port $METRICS_PORT and the token from the Secret" \
+    || bad "mirth.properties: $GOT of the enabled and port lines (want 2), $TOK token lines matching the Secret (want 1)"
+fi
 
 # ---- 6. bundled PostgreSQL --------------------------------------------------------------------
 info "6. bundled PostgreSQL"
