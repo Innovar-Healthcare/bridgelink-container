@@ -648,6 +648,121 @@
           "required": [],
           "title": "listenerService",
           "type": "object"
+        },
+        "metrics": {
+          "additionalProperties": false,
+          "description": "The Prometheus Metrics plugin's port, on a ClusterIP Service of its own",
+          "properties": {
+            "enabled": {
+              "default": "false",
+              "description": "Turn on the plugin's metrics port and create the metrics Service",
+              "required": [],
+              "title": "enabled",
+              "type": "boolean"
+            },
+            "port": {
+              "default": "9140",
+              "description": "Port the plugin listens on: the container port and the Service port",
+              "maximum": 65535,
+              "minimum": 1,
+              "required": [],
+              "title": "port",
+              "type": "integer"
+            },
+            "token": {
+              "additionalProperties": false,
+              "description": "The Secret holding the scrape token",
+              "properties": {
+                "existingSecret": {
+                  "default": "\"\"",
+                  "description": "Name of an existing Secret holding the scrape token",
+                  "required": [],
+                  "title": "existingSecret",
+                  "type": "string"
+                },
+                "key": {
+                  "default": "token",
+                  "description": "Key in existingSecret that holds the token",
+                  "minLength": 1,
+                  "required": [],
+                  "title": "key",
+                  "type": "string"
+                }
+              },
+              "required": [],
+              "title": "token",
+              "type": "object"
+            },
+            "tokenRequired": {
+              "default": "true",
+              "description": "Require the token on every scrape; false runs the metrics port without one",
+              "required": [],
+              "title": "tokenRequired",
+              "type": "boolean"
+            },
+            "service": {
+              "additionalProperties": false,
+              "description": "The metrics Service, always ClusterIP",
+              "properties": {
+                "annotations": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "default": "`{}`",
+                  "description": "Annotations for the metrics Service",
+                  "required": [],
+                  "title": "annotations",
+                  "type": "object"
+                }
+              },
+              "required": [],
+              "title": "service",
+              "type": "object"
+            },
+            "serviceMonitor": {
+              "additionalProperties": false,
+              "description": "A Prometheus Operator ServiceMonitor for the metrics Service",
+              "properties": {
+                "enabled": {
+                  "default": "false",
+                  "description": "Create the ServiceMonitor; needs the Prometheus Operator in the cluster",
+                  "required": [],
+                  "title": "enabled",
+                  "type": "boolean"
+                },
+                "labels": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "default": "`{}`",
+                  "description": "Extra labels for the ServiceMonitor, for your Prometheus' selector",
+                  "required": [],
+                  "title": "labels",
+                  "type": "object"
+                },
+                "interval": {
+                  "default": "\"\"",
+                  "description": "Scrape interval; empty uses the Prometheus default",
+                  "required": [],
+                  "title": "interval",
+                  "type": "string"
+                },
+                "scrapeTimeout": {
+                  "default": "\"\"",
+                  "description": "Scrape timeout; empty uses the Prometheus default",
+                  "required": [],
+                  "title": "scrapeTimeout",
+                  "type": "string"
+                }
+              },
+              "required": [],
+              "title": "serviceMonitor",
+              "type": "object"
+            }
+          },
+          "required": [],
+          "title": "metrics",
+          "type": "object"
         }
       },
       "required": [

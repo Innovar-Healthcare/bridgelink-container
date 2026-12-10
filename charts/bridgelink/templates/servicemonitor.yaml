@@ -1,0 +1,40 @@
+{{- $metrics := .Values.bridgelink.metrics }}
+{{- if $metrics.serviceMonitor.enabled }}
+{{- if not $metrics.enabled }}
+{{- fail "bridgelink.metrics.serviceMonitor.enabled=true needs bridgelink.metrics.enabled=true: the ServiceMonitor scrapes the metrics Service, which exists only then" }}
+{{- end }}
+{{- /* Not checked against the cluster's types: without the Prometheus Operator, the install fails
+with Kubernetes' own error. */}}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "bridgelink.fullname" . }}-metrics
+  labels:
+    {{- include "bridgelink.labels" . | nindent 4 }}
+    {{- /* The chart's own labels are fixed, so an extra label cannot render a key twice. */}}
+    {{- with omit ($metrics.serviceMonitor.labels | default dict) "app" "app.kubernetes.io/name" "app.kubernetes.io/instance" "app.kubernetes.io/version" "app.kubernetes.io/managed-by" "helm.sh/chart" }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "bridgelink.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: metrics
+  endpoints:
+    - port: metrics
+      scheme: http
+      path: /metrics
+      {{- with $metrics.serviceMonitor.interval }}
+      interval: {{ . | quote }}
+      {{- end }}
+      {{- with $metrics.serviceMonitor.scrapeTimeout }}
+      scrapeTimeout: {{ . | quote }}
+      {{- end }}
+      {{- if $metrics.tokenRequired }}
+      authorization:
+        type: Bearer
+        credentials:
+          name: {{ $metrics.token.existingSecret | quote }}
+          key: {{ $metrics.token.key | quote }}
+      {{- end }}
+{{- end }}

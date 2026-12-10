@@ -348,8 +348,9 @@ Ports from bridgelink.extraPorts, as Service ports targeting the container ports
 {{/*
 Fails the render on extraPorts that Kubernetes would reject only at apply time, after some objects
 were already updated: a repeated name, a container port already in use (8443 and 8080 are the
-server's own), or a Service port repeated on the Service the extra ports join. Port and protocol
-together must be unique, so UDP and TCP may share a number.
+server's own, and so is the metrics port when bridgelink.metrics is on), or a Service port repeated
+on the Service the extra ports join. Port and protocol together must be unique, so UDP and TCP may
+share a number.
 */}}
 {{- define "bridgelink.validateExtraPorts" -}}
 {{- $svc := .Values.bridgelink.service }}
@@ -362,6 +363,16 @@ together must be unique, so UDP and TCP may share a number.
 {{- $service = append $service (printf "%d/TCP" (int $svc.ports.http)) }}
 {{- end }}
 {{- end }}
+{{- /* The metrics port is the container's too. It is on a Service of its own, so no Service port. */}}
+{{- $metrics := .Values.bridgelink.metrics }}
+{{- if $metrics.enabled }}
+{{- $m := printf "%d/TCP" (int $metrics.port) }}
+{{- if has $m $container }}
+{{- fail (printf "bridgelink.metrics.port: container port %s is already in use (8443 and 8080 are BridgeLink's own)" $m) }}
+{{- end }}
+{{- $names = append $names "metrics" }}
+{{- $container = append $container $m }}
+{{- end }}
 {{- range .Values.bridgelink.extraPorts }}
 {{- $proto := .protocol | default "TCP" }}
 {{- $c := printf "%d/%s" (int .containerPort) $proto }}
@@ -370,7 +381,7 @@ together must be unique, so UDP and TCP may share a number.
 {{- fail (printf "bridgelink.extraPorts: the name %q is used twice" .name) }}
 {{- end }}
 {{- if has $c $container }}
-{{- fail (printf "bridgelink.extraPorts %q: container port %s is already in use (8443 and 8080 are BridgeLink's own)" .name $c) }}
+{{- fail (printf "bridgelink.extraPorts %q: container port %s is already in use (8443 and 8080 are BridgeLink's own, and so is bridgelink.metrics.port when metrics is on)" .name $c) }}
 {{- end }}
 {{- if has $s $service }}
 {{- fail (printf "bridgelink.extraPorts %q: Service port %s is already in use on that Service" .name $s) }}

@@ -1,0 +1,36 @@
+{{- $metrics := .Values.bridgelink.metrics }}
+{{- if $metrics.enabled }}
+{{- if and $metrics.tokenRequired (not $metrics.token.existingSecret) }}
+{{- fail "bridgelink.metrics.enabled=true needs the scrape token from a Secret: set bridgelink.metrics.token.existingSecret to a Secret holding it, or set bridgelink.metrics.tokenRequired=false to run the metrics port without a token" }}
+{{- end }}
+{{- if and (not $metrics.tokenRequired) $metrics.token.existingSecret }}
+{{- fail "bridgelink.metrics: token.existingSecret is set but tokenRequired is false, so the token would never be asked for. Remove one of the two" }}
+{{- end }}
+{{- range .Values.bridgelink.extraEnv }}
+{{- if eq .name "MP_PROMETHEUS_METRICS_PORT" }}
+{{- fail "bridgelink.extraEnv sets MP_PROMETHEUS_METRICS_PORT, but the metrics Service and container port follow bridgelink.metrics.port: set the port there instead" }}
+{{- end }}
+{{- end }}
+{{- /* Always ClusterIP, whatever type the BridgeLink Service is: the port speaks plain HTTP. */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "bridgelink.fullname" . }}-metrics
+  labels:
+    {{- include "bridgelink.labels" . | nindent 4 }}
+    {{- /* On this Service only, so the ServiceMonitor selects it and nothing else; never on the pod. */}}
+    app.kubernetes.io/component: metrics
+  {{- with $metrics.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ $metrics.port }}
+      targetPort: metrics
+      protocol: TCP
+      name: metrics
+  selector:
+    {{- include "bridgelink.selectorLabels" . | nindent 4 }}
+{{- end }}

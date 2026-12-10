@@ -169,6 +169,40 @@ bridgelink:
     # -- Load balancer class for the listener Service. Used only when `type` is LoadBalancer.
     loadBalancerClass: ""
 
+  # The Prometheus Metrics plugin's scrape port, on a Service of its own that never leaves the cluster.
+  # The plugin must be installed and licensed; see the README's "Metrics" section. Its other settings
+  # stay `MP_PROMETHEUS_METRICS_*` variables in `extraEnv` or `environment`.
+  metrics:
+    # -- Turn on the plugin's metrics port, add it to the BridgeLink container as `metrics`, and create
+    # the `<release>-bridgelink-metrics` Service. Changes the pod, so BridgeLink restarts on upgrade.
+    enabled: false
+    # -- Port the plugin listens on, used as the container port and the Service port. Must not be 8443,
+    # 8080 or an `extraPorts` port. Set it here, not with `MP_PROMETHEUS_METRICS_PORT` in `extraEnv`.
+    port: 9140
+    token:
+      # -- Name of an existing Secret holding the scrape token. Required while `tokenRequired` is true.
+      # The token reaches BridgeLink only from this Secret, never from a value in plain text.
+      existingSecret: ""
+      # -- Key in `existingSecret` that holds the token
+      key: token
+    # -- Require the token on every scrape. Set to false, with no `token.existingSecret`, only to choose
+    # to run the metrics port without a token.
+    tokenRequired: true
+    service:
+      # -- Annotations for the metrics Service. The Service is always ClusterIP.
+      annotations: {}
+    serviceMonitor:
+      # -- Create a Prometheus Operator ServiceMonitor that scrapes the metrics Service. Needs the
+      # ServiceMonitor type in the cluster; leave it off where the Prometheus Operator is not installed.
+      enabled: false
+      # -- Extra labels for the ServiceMonitor, for the label selector of your Prometheus (for example
+      # `release: kube-prometheus-stack`)
+      labels: {}
+      # -- Scrape interval, for example `30s`. Empty uses the Prometheus default.
+      interval: ""
+      # -- Scrape timeout, for example `10s`. Empty uses the Prometheus default.
+      scrapeTimeout: ""
+
   resources:
     requests:
       # -- CPU request for BridgeLink pods
