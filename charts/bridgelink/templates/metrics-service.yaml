@@ -10,6 +10,9 @@
 {{- if eq .name "MP_PROMETHEUS_METRICS_PORT" }}
 {{- fail "bridgelink.extraEnv sets MP_PROMETHEUS_METRICS_PORT, but the metrics Service and container port follow bridgelink.metrics.port: set the port there instead" }}
 {{- end }}
+{{- if and (eq .name "MP_PROMETHEUS_METRICS_TOKEN") (hasKey . "value") }}
+{{- fail "bridgelink.extraEnv sets MP_PROMETHEUS_METRICS_TOKEN as plain text, which would put the token in the Deployment: put it in the Secret bridgelink.metrics.token.existingSecret names instead" }}
+{{- end }}
 {{- end }}
 {{- /* Always ClusterIP, whatever type the BridgeLink Service is: the port speaks plain HTTP. */}}
 apiVersion: v1

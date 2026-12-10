@@ -794,15 +794,19 @@ bridgelink:
 - **The metrics Service is always `ClusterIP`**, whatever type the BridgeLink Service is, so the
   port never leaves the cluster. It speaks plain HTTP. Do not add the port with `extraPorts`
   instead: that puts it on the BridgeLink Service, which may be a public load balancer.
-- **The token comes only from a Secret**, never from a value in plain text. The ServiceMonitor sends
-  it as a bearer token from the same Secret. To run the port without a token, set
+- **The token comes only from a Secret**, never from a value in plain text: a plain
+  `MP_PROMETHEUS_METRICS_TOKEN` in `bridgelink.environment` is ignored, and one in
+  `bridgelink.extraEnv` fails the install. The ServiceMonitor sends it as a bearer token from the
+  same Secret. To run the port without a token, set
   `bridgelink.metrics.tokenRequired: false` and leave `token.existingSecret` empty; turning metrics
   on with neither fails the install with a message.
 - **A changed token needs a restart**, because a variable read from a Secret is set only when the
   container starts: `kubectl rollout restart deployment/<release>-bridgelink-bl`.
 - **Set the port with `bridgelink.metrics.port`** (default 9140). It is the container port and the
   Service port. Setting `MP_PROMETHEUS_METRICS_PORT` in `bridgelink.extraEnv` fails the install,
-  because the Service would then point at a port the plugin is not listening on.
+  because the Service would then point at a port the plugin is not listening on. The block sets
+  `MP_PROMETHEUS_METRICS_ENABLED`, `MP_PROMETHEUS_METRICS_PORT` and
+  `MP_PROMETHEUS_METRICS_TOKEN_REQUIRED` itself, replacing the same keys in `bridgelink.environment`.
 - **The plugin's other settings stay `MP_` variables**, such as `MP_PROMETHEUS_METRICS_HOST`, set
   under `bridgelink.extraEnv` or `bridgelink.environment`; see
   [Environment Variables](#environment-variables).
