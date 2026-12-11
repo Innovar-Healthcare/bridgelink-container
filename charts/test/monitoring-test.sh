@@ -297,7 +297,9 @@ have = set()
 for l in open(sample, encoding="utf-8"):
     l = l.strip()
     if l and not l.startswith("#"):
-        have.add(re.split(r"[{\s]", l, 1)[0])
+        # maxsplit by keyword: Python 3.13 warns on a positional one, and the warning reaches
+        # the output this check reads.
+        have.add(re.split(r"[{\s]", l, maxsplit=1)[0])
 
 exprs = []
 doc = yaml.safe_load(open(rules, encoding="utf-8")) or {}
