@@ -1,6 +1,6 @@
 # bridgelink
 
-![Version: 0.12.0](https://img.shields.io/badge/Version-0.12.0-informational?style=flat-square)
+![Version: 0.12.1](https://img.shields.io/badge/Version-0.12.1-informational?style=flat-square)
 ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square)
 ![AppVersion: 26.9.0](https://img.shields.io/badge/AppVersion-26.9.0-informational?style=flat-square)
 
@@ -41,7 +41,7 @@ SERVER_ID=$(uuidgen | tr '[:upper:]' '[:lower:]')
 echo "$SERVER_ID"
 
 # Install the chart
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.0 \
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.1 \
   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID"
 ```
 
@@ -63,7 +63,7 @@ bridgelink:
 ```
 
 ```bash
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.0 -f values.yaml
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.1 -f values.yaml
 ```
 
 ### From a checkout
@@ -236,7 +236,7 @@ helm uninstall bridgelink
 > release's BridgeLink service:
 >
 > ```bash
-> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.0 \
+> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.1 \
 >   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID" \
 >   --set webadmin.enabled=true --set webadmin.acceptLicense=true
 > ```
@@ -970,7 +970,7 @@ not apply.
 | bridgelink.helperImage.tag | string | `"1.37.0"` | Helper image tag. Pinned: a moving tag would change what runs without a chart change. |
 | bridgelink.image.pullPolicy | string | `"IfNotPresent"` | Image pull policy |
 | bridgelink.image.repository | string | `"innovarhealthcare/bridgelink"` | BridgeLink container image repository |
-| bridgelink.image.tag | string | `"26.9.0"` | BridgeLink container image tag. Defaults to the Rocky image. For the hardened (DHI) image set `tag: 26.9.0-dhi` and `runAsUser: 65532` / `runAsGroup: 65532` (see below). |
+| bridgelink.image.tag | string | `"26.9.0"` | BridgeLink container image tag. Defaults to the Rocky image. For the hardened (DHI) image set `tag: 26.9.0-dhi` and `runAsUser: 65532` / `runAsGroup: 65532` (see below). A JDK qualifier selects another Java build of the same release, such as `27.3.0-jdk25` or `27.3.0-dhi-jdk25` for Java 25 (27.3 and later); the UID follows the image family as above. |
 | bridgelink.keystore.existingSecret | string | `""` | Name of a Secret holding a keystore and its passwords, under the keys `keystore.jks`, `keystore.storepass` and `keystore.keypass`. When set, the keystore is copied into appdata at every start (the Secret wins over what is on the volume) and the passwords replace `MP_KEYSTORE_STOREPASS` and `MP_KEYSTORE_KEYPASS`, unless `credentials.existingSecret` supplies them. Works with or without `persistence`. The keystore must come from a BridgeLink server's appdata, so it already holds the data-encryption key: one with only a TLS certificate gets a new key at every start. See the README. |
 | bridgelink.listenerService.annotations | object | `{}` | Annotations for the listener Service (see `service.annotations`) |
 | bridgelink.listenerService.enabled | bool | `false` | Create the `<release>-bridgelink-listeners` Service and move `extraPorts` onto it, off the BridgeLink Service. Requires at least one `extraPorts` entry. |

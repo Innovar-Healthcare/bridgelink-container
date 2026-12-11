@@ -2,6 +2,10 @@
 # Derby database they ship aborts on 17. Every release before 26.6.1 was published on 17 and is
 # rebuilt with `--build-arg JAVA_MAJOR=17`, so a rebuild of an already-released tag never changes
 # the JDK it runs on. Declared before the first FROM so both stages see the same value.
+#
+# JAVA_MAJOR=25 needs BridgeLink 27.3 or later. This image starts the server through the release's
+# own ./blserver launcher, and launchers before 27.3 accept Java 17 to 21 only: on 25 they find no
+# suitable JVM and the server never starts. Rocky Linux 9 ships java-25-openjdk in AppStream from 9.7.
 ARG JAVA_MAJOR=21
 
 # ============================================================
@@ -19,10 +23,15 @@ ENV LANG=en_US.UTF-8
 ENV LANGUAGE=en_US:en
 ENV LC_ALL=en_US.UTF-8
 
-# Install OpenJDK and set JAVA_HOME (see the JAVA_MAJOR note at the top of this file)
+# Install OpenJDK and set JAVA_HOME (see the JAVA_MAJOR note at the top of this file).
+# /usr/lib/jvm/java-<major> is the link every Rocky JDK -devel package creates. The java-<major>-openjdk
+# link exists for 17 and 21 but not for 25, so JAVA_HOME must not use it.
 RUN yum -y install java-${JAVA_MAJOR}-openjdk java-${JAVA_MAJOR}-openjdk-devel
-ENV JAVA_HOME=/usr/lib/jvm/java-${JAVA_MAJOR}-openjdk
+ENV JAVA_HOME=/usr/lib/jvm/java-${JAVA_MAJOR}
 ENV PATH=$JAVA_HOME/bin:$PATH
+# Fail the build if the link is not there. Nothing else would: PATH falls back to /usr/bin/java,
+# so a JAVA_HOME pointing nowhere still boots and passes the acceptance suite.
+RUN test -x "$JAVA_HOME/bin/java" && test -x "$JAVA_HOME/bin/javac"
 
 # Install AWS CLI (multi-arch: detects amd64/arm64)
 RUN ARCH=$(uname -m) && \
@@ -102,9 +111,11 @@ ENV LANG=en_US.UTF-8
 ENV LANGUAGE=en_US:en
 ENV LC_ALL=en_US.UTF-8
 
-# Set Java environment
-ENV JAVA_HOME=/usr/lib/jvm/java-${JAVA_MAJOR}-openjdk
+# Set Java environment (java-<major>, not java-<major>-openjdk: see the builder stage, which also
+# explains the check)
+ENV JAVA_HOME=/usr/lib/jvm/java-${JAVA_MAJOR}
 ENV PATH=$JAVA_HOME/bin:$PATH
+RUN test -x "$JAVA_HOME/bin/java"
 
 # Recreate the bridgelink user (ensuring the same UID as in the builder)
 RUN useradd -u 1000 bridgelink

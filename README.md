@@ -133,7 +133,7 @@ Key differences from the Rocky image:
 
 | | Rocky image (`Dockerfile`) | Hardened image (`Dockerfile.dhi`) |
 |---|---|---|
-| Base | Rocky Linux 9 + OpenJDK 21 (17 for releases before 26.6.1) | Amazon Corretto 21 / Debian 13 DHI (Corretto 17 for releases before 26.6.1, and for the `-jdk17` tags) |
+| Base | Rocky Linux 9 + OpenJDK 21 (17 for releases before 26.6.1 and the `-jdk17` tags, 25 for the `-jdk25` tags) | Amazon Corretto 21 / Debian 13 DHI (Corretto 17 for releases before 26.6.1 and the `-jdk17` tags, Corretto 25 for the `-jdk25` tags) |
 | Non-root UID | 1000 | **65532** |
 | Shell / package manager | present | **none** (runtime) |
 | Image tag suffix | *(none)* | `-dhi` |
@@ -146,8 +146,9 @@ sitting alongside the Rocky tags (`26.9.0`, `latest`). You choose the base by ta
 base OS/runtime and the non-root UID differ.
 
 A tag may also carry a **JDK qualifier** when one release is published on two Java versions:
-`26.9.0-dhi` is the Java 21 build and `26.9.0-dhi-jdk17` the Java 17 one. An unqualified tag always
-means that release's primary JDK, so existing references keep pointing where they did.
+`26.9.0-dhi` is the Java 21 build and `26.9.0-dhi-jdk17` the Java 17 one, and from 27.3 a
+`-jdk25` tag is the Java 25 build. An unqualified tag always means that release's primary JDK, so
+existing references keep pointing where they did.
 
 <a name="tag-stability"></a>
 **Tag stability, and what keeps getting patched.** The `-dhi` and `-dhi-slim` tags are **mutable by
@@ -192,6 +193,16 @@ To build a release from before 26.6.1, pass `--build-arg JAVA_MAJOR=17` — thos
 published on Java 17, and the weekly `-dhi` rebuild passes the same argument so an older tag keeps
 the JDK it shipped with. The acceptance suite checks the runtime's Java version when
 `EXPECTED_JAVA` is set (see **Test** below).
+
+**Java 25 builds (`-jdk25` tags).** BridgeLink 27.3 and later also run on Java 25. Those releases
+are published on Java 25 beside their Java 21 build, as `<version>-jdk25` (Rocky) and, on the
+Corretto 25 hardened base, `<version>-dhi-jdk25` and `<version>-dhi-slim-jdk25`. The unqualified
+tags, `latest`, `latest-dhi` and the minor-version tags stay on Java 21; a `-jdk25` tag has no
+rolling or minor-version tag, so name the release. The embedded Derby database works on Java 25,
+so these images need nothing extra. To build one yourself, pass `--build-arg JAVA_MAJOR=25` with a
+27.3 or later release tarball. Earlier releases do not run on Java 25: the Rocky image starts the
+server through the release's own launcher, which before 27.3 accepts Java 17 to 21 only and finds
+no suitable JVM.
 
 **Java 17 builds (`-jdk17` tags).** For deployments that must stay on Java 17, 26.9.0 and 26.6.1
 are also published as `<version>-jdk17` (Rocky) and, on the Corretto 17 hardened base,
@@ -325,7 +336,7 @@ shutdown, persistence) with the acceptance suite `test/image-test.sh` — the sa
 ```
 # Hardened (DHI) image — defaults:
 BINARY_URL="<release tarball>" test/image-test.sh              # builds, then tests
-# Also assert the runtime JDK (CI always does; 17 for releases before 26.6.1, 21 after):
+# Also assert the runtime JDK (CI always does; 17 for releases before 26.6.1, 21 after, 25 for -jdk25):
 IMAGE=innovarhealthcare/bridgelink:26.3.1-dhi SKIP_BUILD=1 EXPECTED_JAVA=17 test/image-test.sh
 IMAGE=innovarhealthcare/bridgelink:26.9.0-dhi SKIP_BUILD=1 test/image-test.sh   # test an existing image
 
@@ -341,6 +352,11 @@ IMAGE=innovarhealthcare/bridgelink:26.9.0-dhi-slim SKIP_BUILD=1 \
 # default-backend container at an external database and assert the Derby default is refused:
 IMAGE=innovarhealthcare/bridgelink:26.9.0-dhi-jdk17 SKIP_BUILD=1 EXPECTED_JAVA=17 \
   DEFAULT_DB=postgres EXPECT_DERBY_EXIT=1 test/image-test.sh
+
+# A 27.3 or later release on Java 25 (either Dockerfile; Rocky shown):
+BINARY_URL="<27.3+ release tarball>" IMAGE=innovarhealthcare/bridgelink:27.3.0-jdk25 \
+  DOCKERFILE=Dockerfile EXPECTED_UID=1000 CHECK_NO_SHELL=0 \
+  JAVA_MAJOR=25 EXPECTED_JAVA=25 test/image-test.sh
 ```
 
 In `DEFAULT_DB=postgres` mode the suite starts its own throwaway Postgres and gives each container

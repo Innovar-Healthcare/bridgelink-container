@@ -29,7 +29,9 @@ bridgelink:
     # -- BridgeLink container image repository
     repository: innovarhealthcare/bridgelink
     # -- BridgeLink container image tag. Defaults to the Rocky image. For the hardened (DHI) image
-    # set `tag: 26.9.0-dhi` and `runAsUser: 65532` / `runAsGroup: 65532` (see below).
+    # set `tag: 26.9.0-dhi` and `runAsUser: 65532` / `runAsGroup: 65532` (see below). A JDK
+    # qualifier selects another Java build of the same release, such as `27.3.0-jdk25` or
+    # `27.3.0-dhi-jdk25` for Java 25 (27.3 and later); the UID follows the image family as above.
     tag: 26.9.0
     # -- Image pull policy
     pullPolicy: IfNotPresent
