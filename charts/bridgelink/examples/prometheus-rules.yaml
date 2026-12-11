@@ -13,10 +13,11 @@
 # Helm chart does not install this file. Add it to Prometheus's `rule_files`, or, with the
 # Prometheus Operator, put the `groups` below under the `spec` of a PrometheusRule resource.
 #
-# Alerts name channels by `channel_id`. To show the channel's name as well, join the name in, for
-# example by appending this to an expression that keeps the channel_id label:
-#   * on (instance, job, channel_id) group_left (channel_name) max by (instance, job, channel_id, channel_name) (bridgelink_channel_info)
-# The plugin sends names only while its names setting is on; with it off, that join drops the alert.
+# Alerts name channels by `channel_id`. To show the channel's name as well, wrap a rule's whole
+# expression in parentheses and join the name in after it:
+#   (<expression>) * on (instance, job, channel_id) group_left (channel_name) max by (instance, job, channel_id, channel_name) (bridgelink_channel_info)
+# Without the parentheses the join binds to the expression's last number and fails to load. The
+# plugin sends names only while its names setting is on; with it off, that join drops the alert.
 groups:
   - name: bridgelink
     rules:
@@ -106,12 +107,13 @@ groups:
       # plugin (HTTP 403) and a server that is down all show only here, since the server status
       # leaves out the database and a failed scrape carries no BridgeLink metric at all.
       #
-      # With the chart's ServiceMonitor, the job label is the metrics Service's name,
-      # <release>-bridgelink-metrics. A scrape job written by hand must have a name matching the
-      # selector below, or edit the selector to match it.
+      # With the chart's ServiceMonitor, the job label is the metrics Service's name:
+      # <release>-bridgelink-metrics, or <release>-metrics when the release name already contains
+      # "bridgelink". The selector below matches both. With the chart's nameOverride or
+      # fullnameOverride set, or a scrape job written by hand, edit the selector to match its job.
       - alert: BridgeLinkTargetDown
         expr: |
-          max by (instance, job) (up{job=~".*bridgelink-metrics.*"}) == 0
+          max by (instance, job) (up{job=~".*bridgelink.*-metrics"}) == 0
         for: 2m  # example value
         labels:
           severity: critical
