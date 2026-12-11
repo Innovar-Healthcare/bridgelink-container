@@ -17,6 +17,10 @@
 # with `--build-arg JAVA_MAJOR=17`, so the weekly base-image refresh of an already-released tag never
 # changes the JDK it runs on. Both the 17 and 21 Debian 13 tags exist in the catalog and both have
 # built here.
+#
+# JAVA_MAJOR=25 (dhi.io/amazoncorretto:25-debian13, amd64 and arm64) needs BridgeLink 27.3 or later.
+# This image starts `java` itself rather than the release's launcher, so no launcher version check
+# applies, but releases before 27.3 were not made to run on Java 25.
 # ============================================================
 
 ARG JAVA_MAJOR=21

@@ -11,7 +11,7 @@
 #   SKIP_BUILD      1 = test an existing IMAGE instead of building
 #   EXPECT_NO_ADMIN_CLIENT  1 = assert the Swing Administrator (client-lib, public_html) is absent
 #                           (WebAdmin-only image built with INCLUDE_ADMIN_CLIENT=false); 0 = skip
-#   EXPECTED_JAVA   Java major the runtime must report (e.g. 17 or 21); empty = skip. CI passes the
+#   EXPECTED_JAVA   Java major the runtime must report (17, 21 or 25); empty = skip. CI passes the
 #                   JAVA_MAJOR it built with, so a rebuild of an old release proves it stayed on 17.
 #   JAVA_MAJOR      when building (SKIP_BUILD!=1): the JDK to build on (Dockerfile default 21).
 #                   Set it together with EXPECTED_JAVA when building a pre-26.6.1 release.
@@ -37,6 +37,8 @@
 #   # A 26.6.1-or-later release built on Java 17 (no usable embedded Derby):
 #   IMAGE=innovarhealthcare/bridgelink:26.9.0-dhi-jdk17 SKIP_BUILD=1 EXPECTED_JAVA=17 \
 #     DEFAULT_DB=postgres EXPECT_DERBY_EXIT=1 test/image-test.sh
+#   # A 27.3-or-later release on Java 25 (published as the -jdk25 tags):
+#   BINARY_URL="https://.../BridgeLink_unix_27_3_0.tar.gz" JAVA_MAJOR=25 EXPECTED_JAVA=25 test/image-test.sh
 #
 # Requires: docker (with buildx), python3, curl. Building the DHI image needs `docker login dhi.io`.
 set -u

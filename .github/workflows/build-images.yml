@@ -40,13 +40,17 @@
 #                          "private": true publishes that version to the private ECR registry
 #                          INSTEAD of public Docker Hub. Optional; omitted means public, so an
 #                          existing public entry needs no edit.
-#                          "java": 17 or 21 — the JDK the image is built on (Dockerfile.dhi's
+#                          "java": 17, 21 or 25 — the JDK the image is built on (Dockerfile.dhi's
 #                          JAVA_MAJOR). Optional; OMITTED MEANS 17, because every entry written
 #                          before this field existed is a release that shipped on 17, and a
 #                          missing field must never move an already-released tag to a new JDK.
 #                          26.6.1 and later need 21 (embedded Derby aborts on 17), so a new entry
 #                          for those must say "java": 21 explicitly — if it does not, the
 #                          acceptance suite fails on the Derby boot and nothing is pushed.
+#                          25 needs 27.3 or later, and is published as a SECOND entry for the
+#                          release with "tag_suffix": "-jdk25" beside its Java 21 primary, e.g.
+#                          {"version":"27.3.0","java":25,"tag_suffix":"-jdk25","latest":false}.
+#                          Never change an existing entry's "java": that moves a released tag.
 #                          "tag_suffix": a qualifier appended to this entry's published tags, e.g.
 #                          "-jdk17" gives <ver>-dhi-jdk17 / <ver>-dhi-slim-jdk17. Optional; omitted
 #                          means no qualifier. It exists so ONE version can be published on TWO
@@ -213,6 +217,16 @@ jobs:
               exit 1
             fi
           }
+          # Releases before 27.3 run on Java 17 to 21 only. The Rocky gate would catch a later JDK
+          # (the release's launcher finds no suitable JVM), but the hardened image starts `java`
+          # itself, so an older release on a newer JDK could boot, pass the suite and be published
+          # as a combination that release was never made for. Refused here instead.
+          validate_java_floor() {   # $1 = version, $2 = java major
+            if [ "$2" -gt 21 ] && [ "$(printf '%s\n%s\n' "$1" "27.3.0" | sort -V | head -n1)" != "27.3.0" ]; then
+              echo "::error::$1 is older than 27.3.0, which is the first release that runs on Java $2; build it on 17 or 21." >&2
+              exit 1
+            fi
+          }
 
           # Floating minor tags. <major>.<minor>-dhi follows the newest patch of that minor, so a
           # user can take patches without also taking the next minor (which `latest-dhi` would).
@@ -254,7 +268,7 @@ jobs:
           # which is a Java 21 release.
           ROCKY_DERBY="false"
           if ! [[ "$ROCKY_JAVA" =~ ^[0-9]+$ ]]; then
-            echo "::error::java must be a bare major version such as 17 or 21, got '$ROCKY_JAVA'." >&2
+            echo "::error::java must be a bare major version such as 17, 21 or 25, got '$ROCKY_JAVA'." >&2
             exit 1
           fi
           if [ "$EVENT_NAME" = "pull_request" ]; then
@@ -346,6 +360,7 @@ jobs:
               fi
             fi
             validate_suffix "$INPUT_TAG_SUFFIX" "$ROCKY_JAVA"
+            validate_java_floor "$INPUT_VERSION" "$ROCKY_JAVA"
             LATEST_FLAG="false"
             [ "$INPUT_UPDATE_LATEST" = "true" ] && LATEST_FLAG="true"
             PRIVATE_FLAG="false"
@@ -399,7 +414,7 @@ jobs:
             # released tag to a different JDK just because a field was not filled in.
             if ! jq -e 'all(.[]; (has("java") | not) or ((.java | tostring) | test("^[0-9]+$")))' \
                  <<<"$MAINTAINED_VERSIONS_RAW" >/dev/null; then
-              echo "::error::MAINTAINED_VERSIONS has a non-numeric \"java\" value. Use 17 or 21, or omit the key (which means 17)." >&2
+              echo "::error::MAINTAINED_VERSIONS has a non-numeric \"java\" value. Use 17, 21 or 25, or omit the key (which means 17)." >&2
               jq -c '.[] | select(has("java") and ((.java | tostring) | test("^[0-9]+$") | not)) | {version, java}' \
                 <<<"$MAINTAINED_VERSIONS_RAW" >&2 || true
               exit 1
@@ -414,14 +429,17 @@ jobs:
                 <<<"$MAINTAINED_VERSIONS_RAW" >&2 || true
               exit 1
             fi
-            # `tag_suffix` shape, and its agreement with the entry's `java` — same rules the
-            # dispatch path gets, applied per entry.
-            # java first, suffix second: a tab is IFS whitespace, so `read` collapses a LEADING
-            # empty field and an entry with no tag_suffix would otherwise read its java as the
-            # suffix and be rejected. A trailing empty field reads as empty, which is correct.
-            while IFS=$'\t' read -r _j _s; do
+            # `tag_suffix` shape, its agreement with the entry's `java`, and the release floor for
+            # a JDK above 21 — same rules the dispatch path gets, applied per entry.
+            # version and java first, suffix last: a tab is IFS whitespace, so `read` collapses a
+            # LEADING empty field and an entry with no tag_suffix would otherwise shift its fields
+            # and be rejected. A trailing empty field reads as empty, which is correct. The version
+            # shape is checked just below; this only compares it, and `sort -V` orders a malformed
+            # one without failing.
+            while IFS=$'\t' read -r _v _j _s; do
               validate_suffix "$_s" "$_j"
-            done < <(jq -r '.[] | [((.java // 17) | tostring), (.tag_suffix // "")] | @tsv' \
+              validate_java_floor "$_v" "$_j"
+            done < <(jq -r '.[] | [(.version | tostring), ((.java // 17) | tostring), (.tag_suffix // "")] | @tsv' \
                        <<<"$MAINTAINED_VERSIONS_RAW")
             # `version` must be a plain <major>.<minor>.<patch>. It is spliced into every tag this
             # entry publishes and the floating minor tag is cut from it, so a "26.6" entry would
@@ -543,7 +561,7 @@ jobs:
             GATE_JAVA="${DEFAULT_JAVA:-21}"
             GATE_DERBY="false"
             if ! [[ "$GATE_JAVA" =~ ^[0-9]+$ ]]; then
-              echo "::error::DEFAULT_JAVA must be a bare major version such as 17 or 21." >&2
+              echo "::error::DEFAULT_JAVA must be a bare major version such as 17, 21 or 25." >&2
               exit 1
             fi
           else
