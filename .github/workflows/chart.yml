@@ -1262,6 +1262,13 @@ jobs:
             || { echo "::error::the failure does not name webadmin.acceptLicense"; cat /tmp/nolicense.txt; exit 1; }
           echo "enabling WebAdmin without acceptLicense is refused"
 
+      - name: Monitoring examples pass promtool and use only metrics in the sample
+        # The sample Grafana dashboard and Prometheus rules in charts/bridgelink/examples/ are not
+        # rendered by the chart, so nothing above reads them. The script runs promtool's rule
+        # checks and unit tests, and fails when the dashboard or rules name a metric that the
+        # committed /metrics sample lacks. It says what else it checks in its header.
+        run: bash charts/test/monitoring-test.sh
+
       - name: Chart README is regenerated from values.yaml
         run: |
           set -euo pipefail

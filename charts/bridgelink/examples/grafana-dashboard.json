@@ -1,0 +1,741 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_PROMETHEUS",
+      "label": "Prometheus",
+      "description": "The Prometheus that scrapes BridgeLink's metrics port",
+      "type": "datasource",
+      "pluginId": "prometheus",
+      "pluginName": "Prometheus"
+    }
+  ],
+  "__requires": [
+    {
+      "type": "grafana",
+      "id": "grafana",
+      "name": "Grafana",
+      "version": "10.0.0"
+    },
+    {
+      "type": "datasource",
+      "id": "prometheus",
+      "name": "Prometheus",
+      "version": "1.0.0"
+    },
+    {
+      "type": "panel",
+      "id": "stat",
+      "name": "Stat",
+      "version": ""
+    },
+    {
+      "type": "panel",
+      "id": "table",
+      "name": "Table",
+      "version": ""
+    },
+    {
+      "type": "panel",
+      "id": "timeseries",
+      "name": "Time series",
+      "version": ""
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "description": "Sample BridgeLink dashboard. Needs the Prometheus Metrics plugin on each BridgeLink server.",
+  "editable": true,
+  "graphTooltip": 1,
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Server status",
+      "description": "OK when BridgeLink reports its status as OK. The status is checked without the database, so a database outage does not show here. A server Prometheus cannot scrape shows no value.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 8,
+        "x": 0,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Not OK",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "OK",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "refId": "A",
+          "expr": "max by (instance, job) (bridgelink_server_status{instance=~\"$instance\"})\n* on (instance, job) group_left (version)\nmax by (instance, job, version) (bridgelink_server_info{instance=~\"$instance\"})",
+          "legendFormat": "{{instance}} version {{version}}",
+          "range": false,
+          "instant": true
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "table",
+      "title": "Channel state",
+      "description": "Each deployed channel's current state: started, paused, stopped or other. A halted channel reads as stopped.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 16,
+        "x": 8,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "state"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "started": {
+                        "color": "green",
+                        "index": 0
+                      },
+                      "paused": {
+                        "color": "yellow",
+                        "index": 1
+                      },
+                      "stopped": {
+                        "color": "red",
+                        "index": 2
+                      },
+                      "other": {
+                        "color": "orange",
+                        "index": 3
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "channel_name",
+            "desc": false
+          }
+        ]
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "refId": "A",
+          "expr": "max by (instance, job, channel_id, state) (bridgelink_channel_state{instance=~\"$instance\"} == 1)\n* on (instance, job, channel_id) group_left (channel_name)\n(\n    max by (instance, job, channel_id, channel_name) (bridgelink_channel_info{instance=~\"$instance\"})\n  or on (instance, job, channel_id)\n    label_replace(max by (instance, job, channel_id) (bridgelink_channel_state{instance=~\"$instance\"}) * 0 + 1, \"channel_name\", \"$1\", \"channel_id\", \"(.+)\")\n)",
+          "legendFormat": "",
+          "range": false,
+          "format": "table",
+          "instant": true
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true,
+              "job": true
+            },
+            "indexByName": {
+              "channel_name": 0,
+              "state": 1,
+              "instance": 2,
+              "channel_id": 3
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Messages received per second",
+      "description": "Messages each channel's source received.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 6
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "mps",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "refId": "A",
+          "expr": "sum by (instance, job, channel_id) (rate(bridgelink_channel_messages_received_total{instance=~\"$instance\"}[$__rate_interval]))\n* on (instance, job, channel_id) group_left (channel_name)\n(\n    max by (instance, job, channel_id, channel_name) (bridgelink_channel_info{instance=~\"$instance\"})\n  or on (instance, job, channel_id)\n    label_replace(max by (instance, job, channel_id) (bridgelink_channel_messages_received_total{instance=~\"$instance\"}) * 0 + 1, \"channel_name\", \"$1\", \"channel_id\", \"(.+)\")\n)",
+          "legendFormat": "{{channel_name}} ({{instance}})",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Messages sent per second",
+      "description": "Messages each channel's destinations sent.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 6
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "mps",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "refId": "A",
+          "expr": "sum by (instance, job, channel_id) (rate(bridgelink_channel_messages_sent_total{instance=~\"$instance\"}[$__rate_interval]))\n* on (instance, job, channel_id) group_left (channel_name)\n(\n    max by (instance, job, channel_id, channel_name) (bridgelink_channel_info{instance=~\"$instance\"})\n  or on (instance, job, channel_id)\n    label_replace(max by (instance, job, channel_id) (bridgelink_channel_messages_sent_total{instance=~\"$instance\"}) * 0 + 1, \"channel_name\", \"$1\", \"channel_id\", \"(.+)\")\n)",
+          "legendFormat": "{{channel_name}} ({{instance}})",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Messages errored per second",
+      "description": "Messages that errored in any of each channel's connectors.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 14
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "mps",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "refId": "A",
+          "expr": "sum by (instance, job, channel_id) (rate(bridgelink_channel_messages_errored_total{instance=~\"$instance\"}[$__rate_interval]))\n* on (instance, job, channel_id) group_left (channel_name)\n(\n    max by (instance, job, channel_id, channel_name) (bridgelink_channel_info{instance=~\"$instance\"})\n  or on (instance, job, channel_id)\n    label_replace(max by (instance, job, channel_id) (bridgelink_channel_messages_errored_total{instance=~\"$instance\"}) * 0 + 1, \"channel_name\", \"$1\", \"channel_id\", \"(.+)\")\n)",
+          "legendFormat": "{{channel_name}} ({{instance}})",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Messages filtered per second",
+      "description": "Messages any of each channel's connectors filtered.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 14
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "mps",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "refId": "A",
+          "expr": "sum by (instance, job, channel_id) (rate(bridgelink_channel_messages_filtered_total{instance=~\"$instance\"}[$__rate_interval]))\n* on (instance, job, channel_id) group_left (channel_name)\n(\n    max by (instance, job, channel_id, channel_name) (bridgelink_channel_info{instance=~\"$instance\"})\n  or on (instance, job, channel_id)\n    label_replace(max by (instance, job, channel_id) (bridgelink_channel_messages_filtered_total{instance=~\"$instance\"}) * 0 + 1, \"channel_name\", \"$1\", \"channel_id\", \"(.+)\")\n)",
+          "legendFormat": "{{channel_name}} ({{instance}})",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Queue depth by connector",
+      "description": "Messages waiting in each connector's queue. A stopped or halted destination reports the depth it had when it stopped. Connector 0 is the source.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 22
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "refId": "A",
+          "expr": "max by (instance, job, channel_id, connector_id) (bridgelink_connector_queue_messages{instance=~\"$instance\"})\n* on (instance, job, channel_id, connector_id) group_left (connector_name)\n(\n    max by (instance, job, channel_id, connector_id, connector_name) (bridgelink_connector_info{instance=~\"$instance\"})\n  or on (instance, job, channel_id, connector_id)\n    label_replace(max by (instance, job, channel_id, connector_id) (bridgelink_connector_queue_messages{instance=~\"$instance\"}) * 0 + 1, \"connector_name\", \"$1\", \"connector_id\", \"(.+)\")\n)\n* on (instance, job, channel_id) group_left (channel_name)\n(\n    max by (instance, job, channel_id, channel_name) (bridgelink_channel_info{instance=~\"$instance\"})\n  or on (instance, job, channel_id)\n    label_replace(max by (instance, job, channel_id) (bridgelink_connector_queue_messages{instance=~\"$instance\"}) * 0 + 1, \"channel_name\", \"$1\", \"channel_id\", \"(.+)\")\n)",
+          "legendFormat": "{{channel_name}} / {{connector_name}} ({{instance}})",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Database pool connections in use",
+      "description": "Connections lent out by each of BridgeLink's database pools, against the most the pool opens (dashed). The plugin leaves a pool out when it gives no figures.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 30
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* max .*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    10
+                  ]
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "refId": "A",
+          "expr": "max by (instance, pool) (bridgelink_database_pool_connections_in_use{instance=~\"$instance\"})",
+          "legendFormat": "{{pool}} in use ({{instance}})",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "refId": "B",
+          "expr": "max by (instance, pool) (bridgelink_database_pool_connections_max{instance=~\"$instance\"})",
+          "legendFormat": "{{pool}} max ({{instance}})",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "JVM heap used",
+      "description": "Heap the JVM is using, against its maximum (dashed).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${DS_PROMETHEUS}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 30
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^max .*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    10
+                  ]
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "refId": "A",
+          "expr": "max by (instance) (jvm_memory_used_bytes{area=\"heap\", instance=~\"$instance\"})",
+          "legendFormat": "used ({{instance}})",
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${DS_PROMETHEUS}"
+          },
+          "refId": "B",
+          "expr": "max by (instance) (jvm_memory_max_bytes{area=\"heap\", instance=~\"$instance\"})",
+          "legendFormat": "max ({{instance}})",
+          "range": true
+        }
+      ]
+    }
+  ],
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "tags": [
+    "bridgelink"
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "instance",
+        "label": "Instance",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${DS_PROMETHEUS}"
+        },
+        "query": {
+          "query": "label_values(bridgelink_server_info, instance)",
+          "refId": "instance"
+        },
+        "definition": "label_values(bridgelink_server_info, instance)",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {},
+        "sort": 1
+      }
+    ]
+  },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "",
+  "title": "BridgeLink overview",
+  "uid": "bridgelink-overview",
+  "version": 1
+}

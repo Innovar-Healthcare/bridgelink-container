@@ -1,0 +1,310 @@
+# promtool unit tests for charts/bridgelink/examples/prometheus-rules.yaml: each alert firing, and
+# not firing where it should stay quiet. Run by charts/test/monitoring-test.sh, or directly from the
+# repo root:
+#   promtool test rules charts/test/monitoring/prometheus-rules.test.yaml
+#
+# Every series carries the labels a Prometheus scraping the chart's metrics Service would add:
+# job is the Service's name, <release>-bridgelink-metrics, and instance the pod's address. Each
+# case asserts the alert's full labels and its summary, since promtool compares both exactly. The
+# data leaves wide margins around the example thresholds, so a modest edit to one of them does not
+# flip a case.
+
+rule_files:
+  - ../../bridgelink/examples/prometheus-rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # ---- BridgeLinkChannelStopped ------------------------------------------------------------
+  # Started for 30 minutes, then stopped: fires once the stop has lasted past the rule's for.
+  - name: a channel that was started and then stopped fires
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x30 0x30'
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="stopped"}'
+        values: '0x30 1x30'
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="paused"}'
+        values: '0x60'
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="other"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: bl-0:9140
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000001
+            exp_annotations:
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 on bl-0:9140 is no longer started
+
+  # Stopped since Prometheus first saw it, such as a channel deployed stopped: no alert.
+  - name: a channel stopped since it was first seen does not fire
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000002",state="started"}'
+        values: '0x60'
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000002",state="stopped"}'
+        values: '1x60'
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000002",state="paused"}'
+        values: '0x60'
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000002",state="other"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+
+  # Started, then paused: any state but started counts as no longer started.
+  - name: a channel that was started and then paused fires
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000003",state="started"}'
+        values: '1x30 0x30'
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000003",state="paused"}'
+        values: '0x30 1x30'
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000003",state="stopped"}'
+        values: '0x60'
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000003",state="other"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: bl-0:9140
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000003
+            exp_annotations:
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000003 on bl-0:9140 is no longer started
+
+  # A channel that stays started: no alert.
+  - name: a channel that stays started does not fire
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x60'
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="stopped"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+
+  # ---- BridgeLinkQueueGrowing --------------------------------------------------------------
+  # Rising from 0 to 600 over an hour: well above the threshold and higher than before.
+  - name: a queue that keeps growing fires
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_connector_queue_messages{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",connector_id="1"}'
+        values: '0+10x60'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: BridgeLinkQueueGrowing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: bl-0:9140
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000001
+              connector_id: "1"
+            exp_annotations:
+              summary: Queue for connector 1 of channel 00000000-0000-0000-0000-000000000001 on bl-0:9140 is growing
+
+  # Large but flat at 600: a backlog that is not growing does not fire.
+  - name: a large queue that is not growing does not fire
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_connector_queue_messages{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",connector_id="1"}'
+        values: '600x60'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: BridgeLinkQueueGrowing
+        exp_alerts: []
+
+  # Growing, but only from 0 to 50: under the threshold.
+  - name: a small queue that grows does not fire
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_connector_queue_messages{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",connector_id="1"}'
+        values: '0+1x50'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: BridgeLinkQueueGrowing
+        exp_alerts: []
+
+  # ---- BridgeLinkChannelErrorRate ----------------------------------------------------------
+  # 300 received and 60 errored every 15 minutes: a 20% error rate on a busy channel.
+  - name: a busy channel with many errors fires
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_messages_received_total{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001"}'
+        values: '0+20x60'
+      - series: 'bridgelink_channel_messages_errored_total{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001"}'
+        values: '0+4x60'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BridgeLinkChannelErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: bl-0:9140
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000001
+            exp_annotations:
+              summary: Channel 00000000-0000-0000-0000-000000000001 on bl-0:9140 has a high error rate
+
+  # A quiet channel: 3 received and 1 errored in 15 minutes. The ratio is high, but too few
+  # messages arrived for it to mean anything.
+  - name: a quiet channel with one error does not fire
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_messages_received_total{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000002"}'
+        values: '0+0.2x60'
+      - series: 'bridgelink_channel_messages_errored_total{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000002"}'
+        values: '0x20 1x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BridgeLinkChannelErrorRate
+        exp_alerts: []
+
+  # A busy channel with one error in 300 messages: under the threshold.
+  - name: a busy channel with one error does not fire
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_messages_received_total{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000003"}'
+        values: '0+20x60'
+      - series: 'bridgelink_channel_messages_errored_total{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000003"}'
+        values: '0x20 1x40'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BridgeLinkChannelErrorRate
+        exp_alerts: []
+
+  # ---- BridgeLinkDatabasePoolFull ----------------------------------------------------------
+  - name: a pool with every connection in use fires
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_database_pool_connections_in_use{instance="bl-0:9140",job="bl-bridgelink-metrics",pool="main"}'
+        values: '10x10'
+      - series: 'bridgelink_database_pool_connections_max{instance="bl-0:9140",job="bl-bridgelink-metrics",pool="main"}'
+        values: '10x10'
+      - series: 'bridgelink_database_pool_threads_waiting{instance="bl-0:9140",job="bl-bridgelink-metrics",pool="main"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BridgeLinkDatabasePoolFull
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: bl-0:9140
+              job: bl-bridgelink-metrics
+              pool: main
+            exp_annotations:
+              summary: Database pool main on bl-0:9140 is full
+
+  - name: a pool with half its connections in use does not fire
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_database_pool_connections_in_use{instance="bl-0:9140",job="bl-bridgelink-metrics",pool="main"}'
+        values: '5x10'
+      - series: 'bridgelink_database_pool_connections_max{instance="bl-0:9140",job="bl-bridgelink-metrics",pool="main"}'
+        values: '10x10'
+      - series: 'bridgelink_database_pool_threads_waiting{instance="bl-0:9140",job="bl-bridgelink-metrics",pool="main"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BridgeLinkDatabasePoolFull
+        exp_alerts: []
+
+  # Few connections in use, but threads are waiting for one: the pool cannot hand them out.
+  - name: a pool with threads waiting fires
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_database_pool_connections_in_use{instance="bl-0:9140",job="bl-bridgelink-metrics",pool="read_only"}'
+        values: '2x10'
+      - series: 'bridgelink_database_pool_connections_max{instance="bl-0:9140",job="bl-bridgelink-metrics",pool="read_only"}'
+        values: '10x10'
+      - series: 'bridgelink_database_pool_threads_waiting{instance="bl-0:9140",job="bl-bridgelink-metrics",pool="read_only"}'
+        values: '3x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BridgeLinkDatabasePoolFull
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: bl-0:9140
+              job: bl-bridgelink-metrics
+              pool: read_only
+            exp_annotations:
+              summary: Database pool read_only on bl-0:9140 is full
+
+  # ---- BridgeLinkServerNotOK ---------------------------------------------------------------
+  - name: a server that does not report OK fires
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_server_status{instance="bl-0:9140",job="bl-bridgelink-metrics"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BridgeLinkServerNotOK
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: bl-0:9140
+              job: bl-bridgelink-metrics
+            exp_annotations:
+              summary: BridgeLink on bl-0:9140 does not report OK
+
+  - name: a server that reports OK does not fire
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_server_status{instance="bl-0:9140",job="bl-bridgelink-metrics"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BridgeLinkServerNotOK
+        exp_alerts: []
+
+  # ---- BridgeLinkTargetDown ----------------------------------------------------------------
+  # up is Prometheus's own series for each scrape: 0 for a wrong token, an unlicensed plugin or a
+  # server that is down.
+  - name: a target Prometheus cannot scrape fires
+    interval: 1m
+    input_series:
+      - series: 'up{instance="bl-0:9140",job="bl-bridgelink-metrics"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BridgeLinkTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              instance: bl-0:9140
+              job: bl-bridgelink-metrics
+            exp_annotations:
+              summary: Prometheus cannot scrape BridgeLink metrics from bl-0:9140
+
+  - name: a target Prometheus scrapes does not fire
+    interval: 1m
+    input_series:
+      - series: 'up{instance="bl-0:9140",job="bl-bridgelink-metrics"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BridgeLinkTargetDown
+        exp_alerts: []
+
+  # Another job's target being down is not BridgeLink's alert.
+  - name: another job's target being down does not fire
+    interval: 1m
+    input_series:
+      - series: 'up{instance="node-0:9100",job="node-exporter"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: BridgeLinkTargetDown
+        exp_alerts: []

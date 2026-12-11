@@ -1,6 +1,6 @@
 # bridgelink
 
-![Version: 0.12.1](https://img.shields.io/badge/Version-0.12.1-informational?style=flat-square)
+![Version: 0.12.2](https://img.shields.io/badge/Version-0.12.2-informational?style=flat-square)
 ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square)
 ![AppVersion: 26.9.0](https://img.shields.io/badge/AppVersion-26.9.0-informational?style=flat-square)
 
@@ -41,7 +41,7 @@ SERVER_ID=$(uuidgen | tr '[:upper:]' '[:lower:]')
 echo "$SERVER_ID"
 
 # Install the chart
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.1 \
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.2 \
   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID"
 ```
 
@@ -63,7 +63,7 @@ bridgelink:
 ```
 
 ```bash
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.1 -f values.yaml
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.2 -f values.yaml
 ```
 
 ### From a checkout
@@ -236,7 +236,7 @@ helm uninstall bridgelink
 > release's BridgeLink service:
 >
 > ```bash
-> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.1 \
+> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.2 \
 >   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID" \
 >   --set webadmin.enabled=true --set webadmin.acceptLicense=true
 > ```
@@ -814,6 +814,28 @@ bridgelink:
   does not check for it, so the install fails with Kubernetes' own error about the unknown
   ServiceMonitor type. Point your own scrape configuration at the metrics Service instead.
 - Turning metrics on or off changes the pod, so BridgeLink restarts on that upgrade.
+
+### Dashboard and alert rules
+
+Two sample files show what to watch, for a starting point to edit rather than to build from
+nothing. Both need the Prometheus Metrics plugin, and the chart does not install either:
+
+- [grafana-dashboard.json](https://github.com/Innovar-Healthcare/bridgelink-container/blob/main/charts/bridgelink/examples/grafana-dashboard.json),
+  a Grafana dashboard: server status, channel state, message rates per channel, queue depth per
+  connector, database pool use and JVM heap. Import it in Grafana and pick your Prometheus data
+  source when asked. Panels show channel and connector names while the plugin sends them, and the
+  ids when it does not.
+- [prometheus-rules.yaml](https://github.com/Innovar-Healthcare/bridgelink-container/blob/main/charts/bridgelink/examples/prometheus-rules.yaml),
+  six alert rules: a channel that stopped, a growing queue, a high error rate, a full database
+  pool, a server that is not OK, and a server Prometheus cannot scrape. Add the file to
+  Prometheus's `rule_files`, or, with the Prometheus Operator, put its `groups` under the `spec` of
+  a PrometheusRule resource. Every threshold, window and `for` in it is an example value, listed
+  at the top of the file; edit them for your traffic. The stopped-channel rule's comment says how
+  to leave out channels that Channel Coordinator keeps stopped on purpose.
+
+Both are built against
+[metrics-sample.txt](https://github.com/Innovar-Healthcare/bridgelink-container/blob/main/charts/bridgelink/examples/metrics-sample.txt),
+a sample of what the plugin reports, with its ids and names replaced by placeholders.
 
 ## Pod Security
 
