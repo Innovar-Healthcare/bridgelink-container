@@ -222,7 +222,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "refId": "A",
-          "expr": "max by (instance, channel_id, state) (bridgelink_channel_state{instance=~\"$instance\"} == 1)\n* on (instance, channel_id) group_left (channel_name)\n(\n    max by (instance, channel_id, channel_name) (bridgelink_channel_info{instance=~\"$instance\"})\n  or on (instance, channel_id)\n    label_replace(max by (instance, channel_id) (bridgelink_channel_state{instance=~\"$instance\"}) * 0 + 1, \"channel_name\", \"$1\", \"channel_id\", \"(.+)\")\n)",
+          "expr": "max by (instance, job, channel_id, state) (bridgelink_channel_state{instance=~\"$instance\"} == 1)\n* on (instance, job, channel_id) group_left (channel_name)\n(\n    max by (instance, job, channel_id, channel_name) (bridgelink_channel_info{instance=~\"$instance\"})\n  or on (instance, job, channel_id)\n    label_replace(max by (instance, job, channel_id) (bridgelink_channel_state{instance=~\"$instance\"}) * 0 + 1, \"channel_name\", \"$1\", \"channel_id\", \"(.+)\")\n)",
           "legendFormat": "",
           "range": false,
           "format": "table",
@@ -236,7 +236,7 @@
             "excludeByName": {
               "Time": true,
               "Value": true,
-              "channel_id": false
+              "job": true
             },
             "indexByName": {
               "channel_name": 0,
@@ -297,7 +297,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "refId": "A",
-          "expr": "sum by (instance, channel_id) (rate(bridgelink_channel_messages_received_total{instance=~\"$instance\"}[$__rate_interval]))\n* on (instance, channel_id) group_left (channel_name)\n(\n    max by (instance, channel_id, channel_name) (bridgelink_channel_info{instance=~\"$instance\"})\n  or on (instance, channel_id)\n    label_replace(max by (instance, channel_id) (bridgelink_channel_messages_received_total{instance=~\"$instance\"}) * 0 + 1, \"channel_name\", \"$1\", \"channel_id\", \"(.+)\")\n)",
+          "expr": "sum by (instance, job, channel_id) (rate(bridgelink_channel_messages_received_total{instance=~\"$instance\"}[$__rate_interval]))\n* on (instance, job, channel_id) group_left (channel_name)\n(\n    max by (instance, job, channel_id, channel_name) (bridgelink_channel_info{instance=~\"$instance\"})\n  or on (instance, job, channel_id)\n    label_replace(max by (instance, job, channel_id) (bridgelink_channel_messages_received_total{instance=~\"$instance\"}) * 0 + 1, \"channel_name\", \"$1\", \"channel_id\", \"(.+)\")\n)",
           "legendFormat": "{{channel_name}} ({{instance}})",
           "range": true
         }
@@ -352,7 +352,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "refId": "A",
-          "expr": "sum by (instance, channel_id) (rate(bridgelink_channel_messages_sent_total{instance=~\"$instance\"}[$__rate_interval]))\n* on (instance, channel_id) group_left (channel_name)\n(\n    max by (instance, channel_id, channel_name) (bridgelink_channel_info{instance=~\"$instance\"})\n  or on (instance, channel_id)\n    label_replace(max by (instance, channel_id) (bridgelink_channel_messages_sent_total{instance=~\"$instance\"}) * 0 + 1, \"channel_name\", \"$1\", \"channel_id\", \"(.+)\")\n)",
+          "expr": "sum by (instance, job, channel_id) (rate(bridgelink_channel_messages_sent_total{instance=~\"$instance\"}[$__rate_interval]))\n* on (instance, job, channel_id) group_left (channel_name)\n(\n    max by (instance, job, channel_id, channel_name) (bridgelink_channel_info{instance=~\"$instance\"})\n  or on (instance, job, channel_id)\n    label_replace(max by (instance, job, channel_id) (bridgelink_channel_messages_sent_total{instance=~\"$instance\"}) * 0 + 1, \"channel_name\", \"$1\", \"channel_id\", \"(.+)\")\n)",
           "legendFormat": "{{channel_name}} ({{instance}})",
           "range": true
         }
@@ -407,7 +407,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "refId": "A",
-          "expr": "sum by (instance, channel_id) (rate(bridgelink_channel_messages_errored_total{instance=~\"$instance\"}[$__rate_interval]))\n* on (instance, channel_id) group_left (channel_name)\n(\n    max by (instance, channel_id, channel_name) (bridgelink_channel_info{instance=~\"$instance\"})\n  or on (instance, channel_id)\n    label_replace(max by (instance, channel_id) (bridgelink_channel_messages_errored_total{instance=~\"$instance\"}) * 0 + 1, \"channel_name\", \"$1\", \"channel_id\", \"(.+)\")\n)",
+          "expr": "sum by (instance, job, channel_id) (rate(bridgelink_channel_messages_errored_total{instance=~\"$instance\"}[$__rate_interval]))\n* on (instance, job, channel_id) group_left (channel_name)\n(\n    max by (instance, job, channel_id, channel_name) (bridgelink_channel_info{instance=~\"$instance\"})\n  or on (instance, job, channel_id)\n    label_replace(max by (instance, job, channel_id) (bridgelink_channel_messages_errored_total{instance=~\"$instance\"}) * 0 + 1, \"channel_name\", \"$1\", \"channel_id\", \"(.+)\")\n)",
           "legendFormat": "{{channel_name}} ({{instance}})",
           "range": true
         }
@@ -462,7 +462,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "refId": "A",
-          "expr": "sum by (instance, channel_id) (rate(bridgelink_channel_messages_filtered_total{instance=~\"$instance\"}[$__rate_interval]))\n* on (instance, channel_id) group_left (channel_name)\n(\n    max by (instance, channel_id, channel_name) (bridgelink_channel_info{instance=~\"$instance\"})\n  or on (instance, channel_id)\n    label_replace(max by (instance, channel_id) (bridgelink_channel_messages_filtered_total{instance=~\"$instance\"}) * 0 + 1, \"channel_name\", \"$1\", \"channel_id\", \"(.+)\")\n)",
+          "expr": "sum by (instance, job, channel_id) (rate(bridgelink_channel_messages_filtered_total{instance=~\"$instance\"}[$__rate_interval]))\n* on (instance, job, channel_id) group_left (channel_name)\n(\n    max by (instance, job, channel_id, channel_name) (bridgelink_channel_info{instance=~\"$instance\"})\n  or on (instance, job, channel_id)\n    label_replace(max by (instance, job, channel_id) (bridgelink_channel_messages_filtered_total{instance=~\"$instance\"}) * 0 + 1, \"channel_name\", \"$1\", \"channel_id\", \"(.+)\")\n)",
           "legendFormat": "{{channel_name}} ({{instance}})",
           "range": true
         }
@@ -517,7 +517,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "refId": "A",
-          "expr": "max by (instance, channel_id, connector_id) (bridgelink_connector_queue_messages{instance=~\"$instance\"})\n* on (instance, channel_id, connector_id) group_left (connector_name)\n(\n    max by (instance, channel_id, connector_id, connector_name) (bridgelink_connector_info{instance=~\"$instance\"})\n  or on (instance, channel_id, connector_id)\n    label_replace(max by (instance, channel_id, connector_id) (bridgelink_connector_queue_messages{instance=~\"$instance\"}) * 0 + 1, \"connector_name\", \"$1\", \"connector_id\", \"(.+)\")\n)\n* on (instance, channel_id) group_left (channel_name)\n(\n    max by (instance, channel_id, channel_name) (bridgelink_channel_info{instance=~\"$instance\"})\n  or on (instance, channel_id)\n    label_replace(max by (instance, channel_id) (bridgelink_connector_queue_messages{instance=~\"$instance\"}) * 0 + 1, \"channel_name\", \"$1\", \"channel_id\", \"(.+)\")\n)",
+          "expr": "max by (instance, job, channel_id, connector_id) (bridgelink_connector_queue_messages{instance=~\"$instance\"})\n* on (instance, job, channel_id, connector_id) group_left (connector_name)\n(\n    max by (instance, job, channel_id, connector_id, connector_name) (bridgelink_connector_info{instance=~\"$instance\"})\n  or on (instance, job, channel_id, connector_id)\n    label_replace(max by (instance, job, channel_id, connector_id) (bridgelink_connector_queue_messages{instance=~\"$instance\"}) * 0 + 1, \"connector_name\", \"$1\", \"connector_id\", \"(.+)\")\n)\n* on (instance, job, channel_id) group_left (channel_name)\n(\n    max by (instance, job, channel_id, channel_name) (bridgelink_channel_info{instance=~\"$instance\"})\n  or on (instance, job, channel_id)\n    label_replace(max by (instance, job, channel_id) (bridgelink_connector_queue_messages{instance=~\"$instance\"}) * 0 + 1, \"channel_name\", \"$1\", \"channel_id\", \"(.+)\")\n)",
           "legendFormat": "{{channel_name}} / {{connector_name}} ({{instance}})",
           "range": true
         }
