@@ -1,0 +1,253 @@
+# Sample output of the Prometheus Metrics plugin's /metrics, from BridgeLink 27.3.0 with three
+# channels: two started, one stopped with five messages queued. Captured from a test server; the
+# server id, channel ids and channel and connector names are replaced by placeholders.
+# HELP bridgelink_channel_info Each deployed channel's name, valued 1.
+# TYPE bridgelink_channel_info gauge
+bridgelink_channel_info{channel_id="00000000-0000-0000-0000-000000000001",channel_name="Example ADT inbound"} 1
+bridgelink_channel_info{channel_id="00000000-0000-0000-0000-000000000002",channel_name="Example lab results"} 1
+bridgelink_channel_info{channel_id="00000000-0000-0000-0000-000000000003",channel_name="Example billing outbound"} 1
+# HELP bridgelink_channel_messages_errored_total Messages that errored in any of the channel's connectors since the server started. Not the Dashboard's figure, which can be reset.
+# TYPE bridgelink_channel_messages_errored_total counter
+bridgelink_channel_messages_errored_total{channel_id="00000000-0000-0000-0000-000000000001"} 0.0
+bridgelink_channel_messages_errored_total{channel_id="00000000-0000-0000-0000-000000000002"} 0.0
+bridgelink_channel_messages_errored_total{channel_id="00000000-0000-0000-0000-000000000003"} 0.0
+# HELP bridgelink_channel_messages_filtered_total Messages any of the channel's connectors filtered since the server started. Not the Dashboard's figure, which can be reset.
+# TYPE bridgelink_channel_messages_filtered_total counter
+bridgelink_channel_messages_filtered_total{channel_id="00000000-0000-0000-0000-000000000001"} 0.0
+bridgelink_channel_messages_filtered_total{channel_id="00000000-0000-0000-0000-000000000002"} 0.0
+bridgelink_channel_messages_filtered_total{channel_id="00000000-0000-0000-0000-000000000003"} 0.0
+# HELP bridgelink_channel_messages_received_total Messages the channel's source received since the server started. Not the Dashboard's figure, which can be reset.
+# TYPE bridgelink_channel_messages_received_total counter
+bridgelink_channel_messages_received_total{channel_id="00000000-0000-0000-0000-000000000001"} 4.0
+bridgelink_channel_messages_received_total{channel_id="00000000-0000-0000-0000-000000000002"} 1.0
+bridgelink_channel_messages_received_total{channel_id="00000000-0000-0000-0000-000000000003"} 8.0
+# HELP bridgelink_channel_messages_sent_total Messages the channel's destinations sent since the server started. Not the Dashboard's figure, which can be reset.
+# TYPE bridgelink_channel_messages_sent_total counter
+bridgelink_channel_messages_sent_total{channel_id="00000000-0000-0000-0000-000000000001"} 0.0
+bridgelink_channel_messages_sent_total{channel_id="00000000-0000-0000-0000-000000000002"} 0.0
+bridgelink_channel_messages_sent_total{channel_id="00000000-0000-0000-0000-000000000003"} 5.0
+# HELP bridgelink_channel_state 1 for the channel's current state and 0 for the other three: started, paused, stopped, or other for any other state.
+# TYPE bridgelink_channel_state gauge
+bridgelink_channel_state{channel_id="00000000-0000-0000-0000-000000000001",state="other"} 0.0
+bridgelink_channel_state{channel_id="00000000-0000-0000-0000-000000000001",state="paused"} 0.0
+bridgelink_channel_state{channel_id="00000000-0000-0000-0000-000000000001",state="started"} 1.0
+bridgelink_channel_state{channel_id="00000000-0000-0000-0000-000000000001",state="stopped"} 0.0
+bridgelink_channel_state{channel_id="00000000-0000-0000-0000-000000000002",state="other"} 0.0
+bridgelink_channel_state{channel_id="00000000-0000-0000-0000-000000000002",state="paused"} 0.0
+bridgelink_channel_state{channel_id="00000000-0000-0000-0000-000000000002",state="started"} 1.0
+bridgelink_channel_state{channel_id="00000000-0000-0000-0000-000000000002",state="stopped"} 0.0
+bridgelink_channel_state{channel_id="00000000-0000-0000-0000-000000000003",state="other"} 0.0
+bridgelink_channel_state{channel_id="00000000-0000-0000-0000-000000000003",state="paused"} 0.0
+bridgelink_channel_state{channel_id="00000000-0000-0000-0000-000000000003",state="started"} 0.0
+bridgelink_channel_state{channel_id="00000000-0000-0000-0000-000000000003",state="stopped"} 1.0
+# HELP bridgelink_connector_info Each deployed channel's connectors' names, valued 1. Connector 0 is the source.
+# TYPE bridgelink_connector_info gauge
+bridgelink_connector_info{channel_id="00000000-0000-0000-0000-000000000001",connector_id="0",connector_name="Example source"} 1
+bridgelink_connector_info{channel_id="00000000-0000-0000-0000-000000000001",connector_id="1",connector_name="Example destination 1"} 1
+bridgelink_connector_info{channel_id="00000000-0000-0000-0000-000000000002",connector_id="0",connector_name="Example source"} 1
+bridgelink_connector_info{channel_id="00000000-0000-0000-0000-000000000002",connector_id="1",connector_name="Example destination 1"} 1
+bridgelink_connector_info{channel_id="00000000-0000-0000-0000-000000000003",connector_id="0",connector_name="Example source"} 1
+bridgelink_connector_info{channel_id="00000000-0000-0000-0000-000000000003",connector_id="1",connector_name="Example destination 1"} 1
+bridgelink_connector_info{channel_id="00000000-0000-0000-0000-000000000003",connector_id="2",connector_name="Example destination 2"} 1
+# HELP bridgelink_connector_queue_messages Messages waiting in the connector's queue, as BridgeLink last knew it, read without the database. A stopped or halted destination reports the depth it had when it stopped. Connector 0 is the source.
+# TYPE bridgelink_connector_queue_messages gauge
+bridgelink_connector_queue_messages{channel_id="00000000-0000-0000-0000-000000000001",connector_id="0"} 0.0
+bridgelink_connector_queue_messages{channel_id="00000000-0000-0000-0000-000000000003",connector_id="1"} 5.0
+# HELP bridgelink_database_pool_connections_idle Connections open and not lent out in BridgeLink's database pool. Can be up to a second old.
+# TYPE bridgelink_database_pool_connections_idle gauge
+bridgelink_database_pool_connections_idle{pool="main"} 2.0
+bridgelink_database_pool_connections_idle{pool="read_only"} 2.0
+# HELP bridgelink_database_pool_connections_in_use Connections lent out by BridgeLink's database pool. Can be up to a second old.
+# TYPE bridgelink_database_pool_connections_in_use gauge
+bridgelink_database_pool_connections_in_use{pool="main"} 0.0
+bridgelink_database_pool_connections_in_use{pool="read_only"} 0.0
+# HELP bridgelink_database_pool_connections_max The most connections BridgeLink's database pool opens. Can be up to a second old.
+# TYPE bridgelink_database_pool_connections_max gauge
+bridgelink_database_pool_connections_max{pool="main"} 20.0
+bridgelink_database_pool_connections_max{pool="read_only"} 20.0
+# HELP bridgelink_database_pool_connections_open Connections open in BridgeLink's database pool, in use and idle. Can be up to a second old.
+# TYPE bridgelink_database_pool_connections_open gauge
+bridgelink_database_pool_connections_open{pool="main"} 2.0
+bridgelink_database_pool_connections_open{pool="read_only"} 2.0
+# HELP bridgelink_database_pool_threads_waiting Threads waiting for a connection from BridgeLink's database pool. Can be up to a second old.
+# TYPE bridgelink_database_pool_threads_waiting gauge
+bridgelink_database_pool_threads_waiting{pool="main"} 0.0
+bridgelink_database_pool_threads_waiting{pool="read_only"} 0.0
+# HELP bridgelink_server_info This BridgeLink server's id and version.
+# TYPE bridgelink_server_info gauge
+bridgelink_server_info{server_id="00000000-0000-0000-0000-000000000000",version="27.3.0"} 1
+# HELP bridgelink_server_status 1 when BridgeLink's status is OK, else 0. Checked without the database, so it does not show a database outage.
+# TYPE bridgelink_server_status gauge
+bridgelink_server_status 1.0
+# HELP jvm_buffer_pool_capacity_bytes Bytes capacity of a given JVM buffer pool.
+# TYPE jvm_buffer_pool_capacity_bytes gauge
+jvm_buffer_pool_capacity_bytes{pool="direct"} 316708.0
+jvm_buffer_pool_capacity_bytes{pool="mapped"} 0.0
+jvm_buffer_pool_capacity_bytes{pool="mapped - 'non-volatile memory'"} 0.0
+# HELP jvm_buffer_pool_used_buffers Used buffers of a given JVM buffer pool.
+# TYPE jvm_buffer_pool_used_buffers gauge
+jvm_buffer_pool_used_buffers{pool="direct"} 19.0
+jvm_buffer_pool_used_buffers{pool="mapped"} 0.0
+jvm_buffer_pool_used_buffers{pool="mapped - 'non-volatile memory'"} 0.0
+# HELP jvm_buffer_pool_used_bytes Used bytes of a given JVM buffer pool.
+# TYPE jvm_buffer_pool_used_bytes gauge
+jvm_buffer_pool_used_bytes{pool="direct"} 316708.0
+jvm_buffer_pool_used_bytes{pool="mapped"} 0.0
+jvm_buffer_pool_used_bytes{pool="mapped - 'non-volatile memory'"} 0.0
+# HELP jvm_classes_currently_loaded The number of classes that are currently loaded in the JVM
+# TYPE jvm_classes_currently_loaded gauge
+jvm_classes_currently_loaded 14684.0
+# HELP jvm_classes_loaded_total The total number of classes that have been loaded since the JVM has started execution
+# TYPE jvm_classes_loaded_total counter
+jvm_classes_loaded_total 14684.0
+# HELP jvm_classes_unloaded_total The total number of classes that have been unloaded since the JVM has started execution
+# TYPE jvm_classes_unloaded_total counter
+jvm_classes_unloaded_total 0.0
+# HELP jvm_compilation_time_seconds_total The total time in seconds taken for HotSpot class compilation
+# TYPE jvm_compilation_time_seconds_total counter
+jvm_compilation_time_seconds_total 27.973
+# HELP jvm_gc_collection_seconds Time spent in a given JVM garbage collector in seconds.
+# TYPE jvm_gc_collection_seconds summary
+jvm_gc_collection_seconds_count{gc="G1 Concurrent GC"} 8
+jvm_gc_collection_seconds_sum{gc="G1 Concurrent GC"} 0.032
+jvm_gc_collection_seconds_count{gc="G1 Old Generation"} 0
+jvm_gc_collection_seconds_sum{gc="G1 Old Generation"} 0.0
+jvm_gc_collection_seconds_count{gc="G1 Young Generation"} 20
+jvm_gc_collection_seconds_sum{gc="G1 Young Generation"} 0.184
+# HELP jvm_memory_committed_bytes Committed (bytes) of a given JVM memory area.
+# TYPE jvm_memory_committed_bytes gauge
+jvm_memory_committed_bytes{area="heap"} 2.47463936E8
+jvm_memory_committed_bytes{area="nonheap"} 1.32579328E8
+# HELP jvm_memory_init_bytes Initial bytes of a given JVM memory area.
+# TYPE jvm_memory_init_bytes gauge
+jvm_memory_init_bytes{area="heap"} 2.57949696E8
+jvm_memory_init_bytes{area="nonheap"} 7667712.0
+# HELP jvm_memory_max_bytes Max (bytes) of a given JVM memory area.
+# TYPE jvm_memory_max_bytes gauge
+jvm_memory_max_bytes{area="heap"} 4.116709376E9
+jvm_memory_max_bytes{area="nonheap"} -1.0
+# HELP jvm_memory_objects_pending_finalization The number of objects waiting in the finalizer queue.
+# TYPE jvm_memory_objects_pending_finalization gauge
+jvm_memory_objects_pending_finalization 0.0
+# HELP jvm_memory_pool_allocated_bytes_total Total bytes allocated in a given JVM memory pool. Only updated after GC, not continuously.
+# TYPE jvm_memory_pool_allocated_bytes_total counter
+jvm_memory_pool_allocated_bytes_total{pool="CodeHeap 'non-nmethods'"} 2108800.0
+jvm_memory_pool_allocated_bytes_total{pool="CodeHeap 'non-profiled nmethods'"} 9046912.0
+jvm_memory_pool_allocated_bytes_total{pool="CodeHeap 'profiled nmethods'"} 2.4522624E7
+jvm_memory_pool_allocated_bytes_total{pool="Compressed Class Space"} 9286696.0
+jvm_memory_pool_allocated_bytes_total{pool="G1 Eden Space"} 1.40509184E8
+jvm_memory_pool_allocated_bytes_total{pool="G1 Old Gen"} 7.1860624E7
+jvm_memory_pool_allocated_bytes_total{pool="G1 Survivor Space"} 8784928.0
+jvm_memory_pool_allocated_bytes_total{pool="Metaspace"} 7.9865744E7
+# HELP jvm_memory_pool_collection_committed_bytes Committed after last collection bytes of a given JVM memory pool.
+# TYPE jvm_memory_pool_collection_committed_bytes gauge
+jvm_memory_pool_collection_committed_bytes{pool="G1 Eden Space"} 1.44703488E8
+jvm_memory_pool_collection_committed_bytes{pool="G1 Old Gen"} 9.437184E7
+jvm_memory_pool_collection_committed_bytes{pool="G1 Survivor Space"} 1.048576E7
+# HELP jvm_memory_pool_collection_init_bytes Initial after last collection bytes of a given JVM memory pool.
+# TYPE jvm_memory_pool_collection_init_bytes gauge
+jvm_memory_pool_collection_init_bytes{pool="G1 Eden Space"} 2.3068672E7
+jvm_memory_pool_collection_init_bytes{pool="G1 Old Gen"} 2.34881024E8
+jvm_memory_pool_collection_init_bytes{pool="G1 Survivor Space"} 0.0
+# HELP jvm_memory_pool_collection_max_bytes Max bytes after last collection of a given JVM memory pool.
+# TYPE jvm_memory_pool_collection_max_bytes gauge
+jvm_memory_pool_collection_max_bytes{pool="G1 Eden Space"} -1.0
+jvm_memory_pool_collection_max_bytes{pool="G1 Old Gen"} 4.116709376E9
+jvm_memory_pool_collection_max_bytes{pool="G1 Survivor Space"} -1.0
+# HELP jvm_memory_pool_collection_used_bytes Used bytes after last collection of a given JVM memory pool.
+# TYPE jvm_memory_pool_collection_used_bytes gauge
+jvm_memory_pool_collection_used_bytes{pool="G1 Eden Space"} 0.0
+jvm_memory_pool_collection_used_bytes{pool="G1 Old Gen"} 7.1860624E7
+jvm_memory_pool_collection_used_bytes{pool="G1 Survivor Space"} 8784928.0
+# HELP jvm_memory_pool_committed_bytes Committed bytes of a given JVM memory pool.
+# TYPE jvm_memory_pool_committed_bytes gauge
+jvm_memory_pool_committed_bytes{pool="CodeHeap 'non-nmethods'"} 2555904.0
+jvm_memory_pool_committed_bytes{pool="CodeHeap 'non-profiled nmethods'"} 9895936.0
+jvm_memory_pool_committed_bytes{pool="CodeHeap 'profiled nmethods'"} 2.7983872E7
+jvm_memory_pool_committed_bytes{pool="Compressed Class Space"} 9764864.0
+jvm_memory_pool_committed_bytes{pool="G1 Eden Space"} 1.44703488E8
+jvm_memory_pool_committed_bytes{pool="G1 Old Gen"} 9.2274688E7
+jvm_memory_pool_committed_bytes{pool="G1 Survivor Space"} 1.048576E7
+jvm_memory_pool_committed_bytes{pool="Metaspace"} 8.2378752E7
+# HELP jvm_memory_pool_init_bytes Initial bytes of a given JVM memory pool.
+# TYPE jvm_memory_pool_init_bytes gauge
+jvm_memory_pool_init_bytes{pool="CodeHeap 'non-nmethods'"} 2555904.0
+jvm_memory_pool_init_bytes{pool="CodeHeap 'non-profiled nmethods'"} 2555904.0
+jvm_memory_pool_init_bytes{pool="CodeHeap 'profiled nmethods'"} 2555904.0
+jvm_memory_pool_init_bytes{pool="Compressed Class Space"} 0.0
+jvm_memory_pool_init_bytes{pool="G1 Eden Space"} 2.3068672E7
+jvm_memory_pool_init_bytes{pool="G1 Old Gen"} 2.34881024E8
+jvm_memory_pool_init_bytes{pool="G1 Survivor Space"} 0.0
+jvm_memory_pool_init_bytes{pool="Metaspace"} 0.0
+# HELP jvm_memory_pool_max_bytes Max bytes of a given JVM memory pool.
+# TYPE jvm_memory_pool_max_bytes gauge
+jvm_memory_pool_max_bytes{pool="CodeHeap 'non-nmethods'"} 5840896.0
+jvm_memory_pool_max_bytes{pool="CodeHeap 'non-profiled nmethods'"} 1.22908672E8
+jvm_memory_pool_max_bytes{pool="CodeHeap 'profiled nmethods'"} 1.22908672E8
+jvm_memory_pool_max_bytes{pool="Compressed Class Space"} 1.073741824E9
+jvm_memory_pool_max_bytes{pool="G1 Eden Space"} -1.0
+jvm_memory_pool_max_bytes{pool="G1 Old Gen"} 4.116709376E9
+jvm_memory_pool_max_bytes{pool="G1 Survivor Space"} -1.0
+jvm_memory_pool_max_bytes{pool="Metaspace"} -1.0
+# HELP jvm_memory_pool_used_bytes Used bytes of a given JVM memory pool.
+# TYPE jvm_memory_pool_used_bytes gauge
+jvm_memory_pool_used_bytes{pool="CodeHeap 'non-nmethods'"} 2153856.0
+jvm_memory_pool_used_bytes{pool="CodeHeap 'non-profiled nmethods'"} 9845888.0
+jvm_memory_pool_used_bytes{pool="CodeHeap 'profiled nmethods'"} 2.79424E7
+jvm_memory_pool_used_bytes{pool="Compressed Class Space"} 9408960.0
+jvm_memory_pool_used_bytes{pool="G1 Eden Space"} 4.4040192E7
+jvm_memory_pool_used_bytes{pool="G1 Old Gen"} 7.1860624E7
+jvm_memory_pool_used_bytes{pool="G1 Survivor Space"} 8784928.0
+jvm_memory_pool_used_bytes{pool="Metaspace"} 8.155188E7
+# HELP jvm_memory_used_bytes Used bytes of a given JVM memory area.
+# TYPE jvm_memory_used_bytes gauge
+jvm_memory_used_bytes{area="heap"} 1.24685744E8
+jvm_memory_used_bytes{area="nonheap"} 1.30902984E8
+# HELP jvm_runtime_info JVM runtime info
+# TYPE jvm_runtime_info gauge
+jvm_runtime_info{runtime="OpenJDK Runtime Environment",vendor="Eclipse Adoptium",version="21.0.13.1+2-LTS"} 1
+# HELP jvm_threads_current Current thread count of a JVM
+# TYPE jvm_threads_current gauge
+jvm_threads_current 44.0
+# HELP jvm_threads_daemon Daemon thread count of a JVM
+# TYPE jvm_threads_daemon gauge
+jvm_threads_daemon 15.0
+# HELP jvm_threads_deadlocked Cycles of JVM-threads that are in deadlock waiting to acquire object monitors or ownable synchronizers
+# TYPE jvm_threads_deadlocked gauge
+jvm_threads_deadlocked 0.0
+# HELP jvm_threads_deadlocked_monitor Cycles of JVM-threads that are in deadlock waiting to acquire object monitors
+# TYPE jvm_threads_deadlocked_monitor gauge
+jvm_threads_deadlocked_monitor 0.0
+# HELP jvm_threads_peak Peak thread count of a JVM
+# TYPE jvm_threads_peak gauge
+jvm_threads_peak 48.0
+# HELP jvm_threads_started_total Started thread count of a JVM
+# TYPE jvm_threads_started_total counter
+jvm_threads_started_total 70.0
+# HELP jvm_threads_state Current count of threads by state
+# TYPE jvm_threads_state gauge
+jvm_threads_state{state="BLOCKED"} 0.0
+jvm_threads_state{state="NEW"} 0.0
+jvm_threads_state{state="RUNNABLE"} 17.0
+jvm_threads_state{state="TERMINATED"} 0.0
+jvm_threads_state{state="TIMED_WAITING"} 20.0
+jvm_threads_state{state="UNKNOWN"} 0.0
+jvm_threads_state{state="WAITING"} 7.0
+# HELP process_cpu_seconds_total Total user and system CPU time spent in seconds.
+# TYPE process_cpu_seconds_total counter
+process_cpu_seconds_total 56.84
+# HELP process_max_fds Maximum number of open file descriptors.
+# TYPE process_max_fds gauge
+process_max_fds 524288.0
+# HELP process_open_fds Number of open file descriptors.
+# TYPE process_open_fds gauge
+process_open_fds 363.0
+# HELP process_resident_memory_bytes Resident memory size in bytes.
+# TYPE process_resident_memory_bytes gauge
+process_resident_memory_bytes 6.01899008E8
+# HELP process_start_time_seconds Start time of the process since unix epoch in seconds.
+# TYPE process_start_time_seconds gauge
+process_start_time_seconds 1.796940202214E9
+# HELP process_virtual_memory_bytes Virtual memory size in bytes.
+# TYPE process_virtual_memory_bytes gauge
+process_virtual_memory_bytes 1.0161037312E10
