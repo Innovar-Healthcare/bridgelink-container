@@ -1,0 +1,119 @@
+# Example values: every threshold, window and `for` below is a starting point, not a
+# recommendation. Each one carries "# example value"; edit them to suit each site's traffic.
+#
+#   BridgeLinkChannelStopped    not started for 5m, after being started at some point in the last 1d
+#   BridgeLinkQueueGrowing      queue above 100 messages and higher than 15m ago, for 10m
+#   BridgeLinkChannelErrorRate  errored above 5% of received over 15m, with at least 20 received, for 5m
+#   BridgeLinkDatabasePoolFull  90% of the pool's connections in use, or any thread waiting, for 5m
+#   BridgeLinkServerNotOK       server status not OK for 2m
+#   BridgeLinkTargetDown        Prometheus cannot scrape the metrics port for 2m
+#
+# Sample Prometheus alert rules for BridgeLink. They need the Prometheus Metrics plugin installed
+# and licensed on each BridgeLink server; without it there is nothing to alert on but `up`. The
+# Helm chart does not install this file. Add it to Prometheus's `rule_files`, or, with the
+# Prometheus Operator, put the `groups` below under the `spec` of a PrometheusRule resource.
+#
+# Alerts name channels by `channel_id`. To show the channel's name as well, join the name in, for
+# example by appending this to an expression that keeps the channel_id label:
+#   * on (instance, job, channel_id) group_left (channel_name) max by (instance, job, channel_id, channel_name) (bridgelink_channel_info)
+# The plugin sends names only while its names setting is on; with it off, that join drops the alert.
+groups:
+  - name: bridgelink
+    rules:
+      # A channel that was started and is now in any other state: stopped, paused, halted (which
+      # reads as stopped) or stuck between states. It fires only for a channel that was started at
+      # some point in the last day, so a channel stopped since Prometheus first saw it does not
+      # fire. It keeps firing until the channel starts again, or for up to one day after it was
+      # last started (the 1d lookback), then resolves even if the channel is still stopped.
+      #
+      # Channel Coordinator keeps a polling channel stopped on every node but its leader, and stops
+      # it on the old leader at every failover and drain, so a coordinated channel can fire here on
+      # a failover. To leave such channels out, add their ids to both selectors, by channel id,
+      # since Coordinator reports no metric of its own yet:
+      #   bridgelink_channel_state{state="started", channel_id!~"<id>|<id>"}
+      - alert: BridgeLinkChannelStopped
+        expr: |
+          max by (instance, job, channel_id) (bridgelink_channel_state{state="started"}) == 0
+          and on (instance, job, channel_id)
+          max by (instance, job, channel_id) (max_over_time(bridgelink_channel_state{state="started"}[1d])) == 1  # example value
+        for: 5m  # example value
+        labels:
+          severity: warning
+        annotations:
+          summary: BridgeLink channel {{ $labels.channel_id }} on {{ $labels.instance }} is no longer started
+
+      # A destination's queue that is both large and still growing. A stopped or halted destination
+      # reports the depth it had when it stopped, so a backlog that is not moving does not fire.
+      - alert: BridgeLinkQueueGrowing
+        expr: |
+          max by (instance, job, channel_id, connector_id) (bridgelink_connector_queue_messages) > 100  # example value
+          and on (instance, job, channel_id, connector_id)
+          max by (instance, job, channel_id, connector_id) (bridgelink_connector_queue_messages)
+            > max by (instance, job, channel_id, connector_id) (bridgelink_connector_queue_messages offset 15m)  # example value
+        for: 10m  # example value
+        labels:
+          severity: warning
+        annotations:
+          summary: Queue for connector {{ $labels.connector_id }} of channel {{ $labels.channel_id }} on {{ $labels.instance }} is growing
+
+      # Errored messages as a share of received ones over a window. The minimum-received condition
+      # keeps a quiet channel with one error from firing. The counters count since the server
+      # started, and increase() copes with a restart resetting them.
+      - alert: BridgeLinkChannelErrorRate
+        expr: |
+          (
+              sum by (instance, job, channel_id) (increase(bridgelink_channel_messages_errored_total[15m]))  # example value
+            /
+              sum by (instance, job, channel_id) (increase(bridgelink_channel_messages_received_total[15m]))  # example value
+          ) > 0.05  # example value
+          and on (instance, job, channel_id)
+          sum by (instance, job, channel_id) (increase(bridgelink_channel_messages_received_total[15m])) >= 20  # example value
+        for: 5m  # example value
+        labels:
+          severity: warning
+        annotations:
+          summary: Channel {{ $labels.channel_id }} on {{ $labels.instance }} has a high error rate
+
+      # The main or read_only pool nearly out of connections, or threads already waiting for one.
+      # The plugin leaves these series out when the pool gives no figures.
+      - alert: BridgeLinkDatabasePoolFull
+        expr: |
+          (
+              max by (instance, job, pool) (bridgelink_database_pool_connections_in_use)
+            /
+              max by (instance, job, pool) (bridgelink_database_pool_connections_max)
+          ) >= 0.9  # example value
+          or
+          max by (instance, job, pool) (bridgelink_database_pool_threads_waiting) > 0
+        for: 5m  # example value
+        labels:
+          severity: critical
+        annotations:
+          summary: Database pool {{ $labels.pool }} on {{ $labels.instance }} is full
+
+      # The server's own status is not OK. It is checked without the database, so a database
+      # outage does not show here; BridgeLinkDatabasePoolFull is the nearer sign of one.
+      - alert: BridgeLinkServerNotOK
+        expr: |
+          max by (instance, job) (bridgelink_server_status) == 0
+        for: 2m  # example value
+        labels:
+          severity: critical
+        annotations:
+          summary: BridgeLink on {{ $labels.instance }} does not report OK
+
+      # Prometheus's own `up` is 0: the scrape failed. A wrong token (HTTP 401), an unlicensed
+      # plugin (HTTP 403) and a server that is down all show only here, since the server status
+      # leaves out the database and a failed scrape carries no BridgeLink metric at all.
+      #
+      # With the chart's ServiceMonitor, the job label is the metrics Service's name,
+      # <release>-bridgelink-metrics. A scrape job written by hand must have a name matching the
+      # selector below, or edit the selector to match it.
+      - alert: BridgeLinkTargetDown
+        expr: |
+          max by (instance, job) (up{job=~".*bridgelink-metrics.*"}) == 0
+        for: 2m  # example value
+        labels:
+          severity: critical
+        annotations:
+          summary: Prometheus cannot scrape BridgeLink metrics from {{ $labels.instance }}
