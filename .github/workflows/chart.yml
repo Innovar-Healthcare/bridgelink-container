@@ -1269,6 +1269,14 @@ jobs:
         # committed /metrics sample lacks. It says what else it checks in its header.
         run: bash charts/test/monitoring-test.sh
 
+      - name: Resource names in the README match what the chart renders
+        # Every render above uses the release name bl, so nothing else renders the short form the
+        # chart uses when the release name already contains bridgelink. The script renders a
+        # release named bridgelink and one named acme, fails when the README names a resource
+        # that either one does not render, and checks that helm show readme links the examples by
+        # full URL. It reads the server ID flag from SID.
+        run: bash charts/test/readme-test.sh
+
       - name: Chart README is regenerated from values.yaml
         run: |
           set -euo pipefail
