@@ -305,7 +305,9 @@ It creates no Ingress or RBAC roles. For metrics, see [Metrics](#metrics).
 
 Everything the chart creates is named `<fullname>` followed by what it is: `-bl` for the
 BridgeLink Deployment and Service, `-credentials`, `-appdata`, `-listeners`, `-metrics`,
-`-webadmin` and `-postgres`. This guide writes names that way. `<fullname>` is the release name
+`-webadmin`, `-postgres` and `-postgres-config`. The one exception is the ServiceAccount, which
+is `<fullname>` alone unless you set `serviceAccount.name`. This guide writes names that way.
+`<fullname>` is the release name
 when the release name already contains `bridgelink`, and `<release>-bridgelink` otherwise:
 
 | Release name | `<fullname>` | BridgeLink Service |
@@ -315,7 +317,7 @@ when the release name already contains `bridgelink`, and `<release>-bridgelink` 
 
 `fullnameOverride` replaces `<fullname>` outright. `nameOverride` replaces the word `bridgelink`
 in the rule. To list the names in an install, run
-`kubectl get all,secret,pvc -l app.kubernetes.io/instance=<release>`.
+`kubectl get all,secret,configmap,pvc,serviceaccount -l app.kubernetes.io/instance=<release>`.
 
 ## Replicas and upgrades
 
