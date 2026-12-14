@@ -85,8 +85,10 @@ bridgelink:
     size: 1Gi
 
   # Passwords never appear in the pod spec: each one is read from a Secret. Without `existingSecret`,
-  # the chart creates `<release>-bridgelink-credentials` from the values under `environment` (and
-  # `postgres.credentials`). See the README's "Passwords and Secrets" section.
+  # the chart creates `<fullname>-credentials` from the values under `environment` (and
+  # `postgres.credentials`). `<fullname>` is the release name when it already contains
+  # `bridgelink`, and `<release>-bridgelink` otherwise; see the README's "Resource names". See the
+  # README's "Passwords and Secrets" section.
   credentials:
     # -- Name of a Secret of your own holding the database password and the keystore passwords, for
     # example one created by External Secrets from AWS Secrets Manager. When set, those passwords
@@ -159,7 +161,7 @@ bridgelink:
   # A second Service carrying only `extraPorts`, so channel listeners can sit behind a different load
   # balancer from the admin API (for example an internal NLB for MLLP while 8443 stays ClusterIP).
   listenerService:
-    # -- Create the `<release>-bridgelink-listeners` Service and move `extraPorts` onto it, off the
+    # -- Create the `<fullname>-listeners` Service and move `extraPorts` onto it, off the
     # BridgeLink Service. Requires at least one `extraPorts` entry.
     enabled: false
     # -- Service type for the listener Service: ClusterIP, NodePort or LoadBalancer
@@ -176,7 +178,7 @@ bridgelink:
   # stay `MP_PROMETHEUS_METRICS_*` variables in `extraEnv` or `environment`.
   metrics:
     # -- Turn on the plugin's metrics port, add it to the BridgeLink container as `metrics`, and create
-    # the `<release>-bridgelink-metrics` Service. Changes the pod, so BridgeLink restarts on upgrade.
+    # the `<fullname>-metrics` Service. Changes the pod, so BridgeLink restarts on upgrade.
     enabled: false
     # -- Port the plugin listens on, used as the container port and the Service port. Must not be 8443,
     # 8080 or an `extraPorts` port. Set it here, not with `MP_PROMETHEUS_METRICS_PORT` in `extraEnv`.
