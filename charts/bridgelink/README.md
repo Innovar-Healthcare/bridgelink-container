@@ -1,6 +1,6 @@
 # bridgelink
 
-![Version: 0.12.2](https://img.shields.io/badge/Version-0.12.2-informational?style=flat-square)
+![Version: 0.12.3](https://img.shields.io/badge/Version-0.12.3-informational?style=flat-square)
 ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square)
 ![AppVersion: 26.9.0](https://img.shields.io/badge/AppVersion-26.9.0-informational?style=flat-square)
 
@@ -41,7 +41,7 @@ SERVER_ID=$(uuidgen | tr '[:upper:]' '[:lower:]')
 echo "$SERVER_ID"
 
 # Install the chart
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.2 \
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.3 \
   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID"
 ```
 
@@ -63,7 +63,7 @@ bridgelink:
 ```
 
 ```bash
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.2 -f values.yaml
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.3 -f values.yaml
 ```
 
 ### From a checkout
@@ -77,7 +77,7 @@ helm install bridgelink charts/bridgelink --set-string bridgelink.environment.SE
 
 ## Amazon EKS
 
-[`examples/eks-values.yaml`](examples/eks-values.yaml) is a complete values file for EKS: Amazon RDS
+[`examples/eks-values.yaml`](https://github.com/Innovar-Healthcare/bridgelink-container/blob/main/charts/bridgelink/examples/eks-values.yaml) is a complete values file for EKS: Amazon RDS
 for PostgreSQL, the keystore on an EBS volume, MLLP behind an internal Network Load Balancer, and
 settings that pass the "restricted" Pod Security Standard. Its header lists the install commands.
 This section covers what the cluster needs before you install it.
@@ -236,7 +236,7 @@ helm uninstall bridgelink
 > release's BridgeLink service:
 >
 > ```bash
-> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.2 \
+> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.3 \
 >   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID" \
 >   --set webadmin.enabled=true --set webadmin.acceptLicense=true
 > ```
@@ -252,8 +252,10 @@ helm uninstall bridgelink
    forward a local port to it (or see [Exposing BridgeLink](#exposing-bridgelink) for a load
    balancer):
    ```bash
-   kubectl port-forward -n <namespace> svc/bridgelink-bl 8443:8443
+   kubectl port-forward -n <namespace> svc/<fullname>-bl 8443:8443
    ```
+
+   For the install above, `<fullname>-bl` is `bridgelink-bl`; see [Resource names](#resource-names).
 
 3. Launch the BridgeLink Administrator and configure:
    - Server URL: `https://127.0.0.1:8443`, or the load balancer address if you set one
@@ -299,6 +301,22 @@ This chart deploys:
 
 It creates no Ingress or RBAC roles. For metrics, see [Metrics](#metrics).
 
+### Resource names
+
+Everything the chart creates is named `<fullname>` followed by what it is: `-bl` for the
+BridgeLink Deployment and Service, `-credentials`, `-appdata`, `-listeners`, `-metrics`,
+`-webadmin` and `-postgres`. This guide writes names that way. `<fullname>` is the release name
+when the release name already contains `bridgelink`, and `<release>-bridgelink` otherwise:
+
+| Release name | `<fullname>` | BridgeLink Service |
+|---|---|---|
+| `bridgelink` | `bridgelink` | `bridgelink-bl` |
+| `acme` | `acme-bridgelink` | `acme-bridgelink-bl` |
+
+`fullnameOverride` replaces `<fullname>` outright. `nameOverride` replaces the word `bridgelink`
+in the rule. To list the names in an install, run
+`kubectl get all,secret,pvc -l app.kubernetes.io/instance=<release>`.
+
 ## Replicas and upgrades
 
 This chart runs one BridgeLink pod: `bridgelink.replicaCount` accepts only `0` or `1`. A BridgeLink
@@ -313,7 +331,7 @@ channels (File, Database and SFTP readers) could process the same work twice.
 
 ## Exposing BridgeLink
 
-The BridgeLink Service (`<release>-bridgelink-bl`, ports 8443 and 8080) and the WebAdmin Service
+The BridgeLink Service (`<fullname>-bl`, see [Resource names](#resource-names); ports 8443 and 8080) and the WebAdmin Service
 are `ClusterIP` by default: reachable inside the cluster and through `kubectl port-forward`, not
 from outside. A plain `type: LoadBalancer` on EKS without the AWS Load Balancer Controller creates
 an internet-facing Classic ELB, so choose the load balancer deliberately.
@@ -360,7 +378,7 @@ bridgelink:
 
 They are added to the BridgeLink Service. To put them behind a different load balancer from the
 admin API, for example an internal NLB for MLLP while 8443 stays `ClusterIP`, turn on the listener
-Service. The ports then move to `<release>-bridgelink-listeners`:
+Service. The ports then move to `<fullname>-listeners`:
 
 ```yaml
 bridgelink:
@@ -513,7 +531,7 @@ these that applies is used:
 2. `bridgelink.credentials.existingSecret`, a Secret you manage.
 3. For the keystore passwords only, `bridgelink.keystore.existingSecret` (see
    [Keystore and appdata](#keystore-and-appdata)).
-4. The chart's own Secret, `<release>-bridgelink-credentials`. It holds the values of
+4. The chart's own Secret, `<fullname>-credentials`. It holds the values of
    `bridgelink.environment.MP_DATABASE_PASSWORD`, `MP_KEYSTORE_STOREPASS`, `MP_KEYSTORE_KEYPASS` and
    `postgres.credentials.password`, so values work as they always have.
 
@@ -548,7 +566,7 @@ bridgelink:
 - If the Secret or a key is missing, the pod does not start, and `kubectl describe pod` reports
   `CreateContainerConfigError` naming it.
 - Kubernetes reads a Secret only when a container starts. After changing the Secret, restart
-  BridgeLink: `kubectl rollout restart deployment/<release>-bridgelink-bl`. A rotating password, such
+  BridgeLink: `kubectl rollout restart deployment/<fullname>-bl`. A rotating password, such
   as an RDS-managed master password, therefore needs a restart after every rotation; a dedicated
   database user with a password you rotate deliberately avoids that.
 - Never change the keystore passwords of a server that has started: they must keep opening its
@@ -607,7 +625,7 @@ with encryption on stores message content encrypted with that key, so if the key
 content can no longer be read. Choose one of two ways to keep it:
 
 - **On a volume** (`bridgelink.persistence.enabled: true`, the default). appdata is a
-  PersistentVolumeClaim named `<release>-bridgelink-appdata`. On EKS the default storage class gives
+  PersistentVolumeClaim named `<fullname>-appdata`. On EKS the default storage class gives
   an EBS volume, which is tied to one availability zone; for a volume that follows the pod across
   zones, use an EFS storage class and set its `uid` and `gid` to `bridgelink.runAsUser` and
   `runAsGroup`, because EFS ignores `fsGroup`. `existingClaim` uses a claim you created yourself.
@@ -633,7 +651,7 @@ passwords are in the Secret they are read from: your own, or the chart's, which 
 `bridgelink.environment.MP_KEYSTORE_STOREPASS` and `MP_KEYSTORE_KEYPASS`. To read one back:
 
 ```bash
-kubectl get secret <release>-bridgelink-credentials -o jsonpath='{.data.keystore\.storepass}' | base64 -d
+kubectl get secret <fullname>-credentials -o jsonpath='{.data.keystore\.storepass}' | base64 -d
 ```
 
 The key password is `keystore\.keypass`. If you set both of those values to empty, the image generates passwords on first start and saves
@@ -649,7 +667,7 @@ NODE=$(kubectl get pod -l app=bl,app.kubernetes.io/instance=<release> -o jsonpat
 kubectl run keystore-copy --image=busybox:1.37.0 --restart=Never --overrides='{"spec":{
   "nodeName":"'"$NODE"'",
   "securityContext":{"runAsNonRoot":true,"runAsUser":1000,"seccompProfile":{"type":"RuntimeDefault"}},
-  "volumes":[{"name":"appdata","persistentVolumeClaim":{"claimName":"<release>-bridgelink-appdata"}}],
+  "volumes":[{"name":"appdata","persistentVolumeClaim":{"claimName":"<fullname>-appdata"}}],
   "containers":[{"name":"copy","image":"busybox:1.37.0","command":["sleep","300"],
     "securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}},
     "volumeMounts":[{"name":"appdata","mountPath":"/appdata","readOnly":true}]}]}}'
@@ -746,7 +764,7 @@ kubectl delete pod plugin-copy
   any node. Set its `uid` and `gid` to `bridgelink.runAsUser` and `runAsGroup`, because EFS ignores
   `fsGroup`.
 - **After changing the zips, restart the pod:**
-  `kubectl rollout restart deployment/<release>-bridgelink-bl`. Every container starts from the
+  `kubectl rollout restart deployment/<fullname>-bl`. Every container starts from the
   image, so files from a removed or older zip do not stay behind.
 
 ### Checking a plugin is installed
@@ -762,7 +780,7 @@ curl -k -u admin:<password> -H 'X-Requested-With: XMLHttpRequest' -H 'Accept: ap
 
 The Prometheus Metrics plugin serves BridgeLink's figures for Prometheus on a port of its own. The
 `bridgelink.metrics` block turns that port on, adds it to the BridgeLink container as `metrics`, and
-puts it on a Service of its own, `<release>-bridgelink-metrics`. It can also create a
+puts it on a Service of its own, `<fullname>-metrics`. It can also create a
 ServiceMonitor, so a Prometheus run by the
 [Prometheus Operator](https://prometheus-operator.dev) finds the port by itself.
 
@@ -801,7 +819,7 @@ bridgelink:
   `bridgelink.metrics.tokenRequired: false` and leave `token.existingSecret` empty; turning metrics
   on with neither fails the install with a message.
 - **A changed token needs a restart**, because a variable read from a Secret is set only when the
-  container starts: `kubectl rollout restart deployment/<release>-bridgelink-bl`.
+  container starts: `kubectl rollout restart deployment/<fullname>-bl`.
 - **Set the port with `bridgelink.metrics.port`** (default 9140). It is the container port and the
   Service port. Setting `MP_PROMETHEUS_METRICS_PORT` in `bridgelink.extraEnv` fails the install,
   because the Service would then point at a port the plugin is not listening on. The block sets
@@ -862,12 +880,12 @@ evaluation only; in a restricted namespace, use an external database.
   BridgeLink once. See [Memory](#memory).
 - **A release that sets the heap through `MP_VMOPTIONS` keeps it**, as does one that sets
   `CUSTOM_VMOPTIONS`. To keep 256 MB, set `bridgelink.heapPercentage: null`.
-- **The `<release>-bridgelink-vmoptions` Secret is removed.** BridgeLink never read it, so nothing
+- **The `<fullname>-vmoptions` Secret is removed.** BridgeLink never read it, so nothing
   that depended on it worked.
 
 **Chart 0.10.0** moves every password out of the pod spec:
 
-- **The database and keystore passwords move into a Secret**, `<release>-bridgelink-credentials`,
+- **The database and keystore passwords move into a Secret**, `<fullname>-credentials`,
   and reach the containers through `secretKeyRef`. Your values do not change, and neither do the
   passwords. The upgrade restarts BridgeLink, and the bundled PostgreSQL, once.
 - **Anything that read a password from the Deployment must read the Secret instead**, for example a
@@ -910,17 +928,17 @@ evaluation only; in a restricted namespace, use an external database.
 
 **Chart 0.6.0** changes how appdata is stored and how the pods run:
 
-- **appdata moves to a PersistentVolumeClaim** (`<release>-bridgelink-appdata`, 1Gi, default storage
+- **appdata moves to a PersistentVolumeClaim** (`<fullname>-appdata`, 1Gi, default storage
   class), so the keystore now survives pod replacement. The upgrade itself still replaces the pod,
   and the keystore on the old emptyDir goes with it, as on every earlier pod replacement. To keep
   content encrypted before the upgrade readable, copy the keystore out first, put it in a Secret (see
   [Keystore and appdata](#keystore-and-appdata)), and upgrade with `keystore.existingSecret` set. On
-  the Rocky image: `kubectl exec deploy/<release>-bridgelink-bl -- cat /opt/bridgelink/appdata/keystore.jks > keystore.jks`.
+  the Rocky image: `kubectl exec deploy/<fullname>-bl -- cat /opt/bridgelink/appdata/keystore.jks > keystore.jks`.
   To keep the old behavior, set `bridgelink.persistence.enabled: false`.
 - **The pods meet the "restricted" Pod Security Standard.** The init container that ran as root from
   an unpinned `busybox` is gone; `fsGroup` makes appdata writable instead. A namespace that enforces
   "restricted" now admits BridgeLink and WebAdmin.
-- **The `<release>-bridgelink-config` ConfigMap is removed.** Its `extension.properties` enabled
+- **The `<fullname>-config` ConfigMap is removed.** Its `extension.properties` enabled
   extensions that are enabled by default anyway, and its copy of the keystore passwords was never
   read. Enabling or disabling an extension in the Administrator now lasts across restarts.
 
@@ -995,12 +1013,12 @@ not apply.
 | bridgelink.image.tag | string | `"26.9.0"` | BridgeLink container image tag. Defaults to the Rocky image. For the hardened (DHI) image set `tag: 26.9.0-dhi` and `runAsUser: 65532` / `runAsGroup: 65532` (see below). A JDK qualifier selects another Java build of the same release, such as `27.3.0-jdk25` or `27.3.0-dhi-jdk25` for Java 25 (27.3 and later); the UID follows the image family as above. |
 | bridgelink.keystore.existingSecret | string | `""` | Name of a Secret holding a keystore and its passwords, under the keys `keystore.jks`, `keystore.storepass` and `keystore.keypass`. When set, the keystore is copied into appdata at every start (the Secret wins over what is on the volume) and the passwords replace `MP_KEYSTORE_STOREPASS` and `MP_KEYSTORE_KEYPASS`, unless `credentials.existingSecret` supplies them. Works with or without `persistence`. The keystore must come from a BridgeLink server's appdata, so it already holds the data-encryption key: one with only a TLS certificate gets a new key at every start. See the README. |
 | bridgelink.listenerService.annotations | object | `{}` | Annotations for the listener Service (see `service.annotations`) |
-| bridgelink.listenerService.enabled | bool | `false` | Create the `<release>-bridgelink-listeners` Service and move `extraPorts` onto it, off the BridgeLink Service. Requires at least one `extraPorts` entry. |
+| bridgelink.listenerService.enabled | bool | `false` | Create the `<fullname>-listeners` Service and move `extraPorts` onto it, off the BridgeLink Service. Requires at least one `extraPorts` entry. |
 | bridgelink.listenerService.loadBalancerClass | string | `""` | Load balancer class for the listener Service. Used only when `type` is LoadBalancer. |
 | bridgelink.listenerService.loadBalancerSourceRanges | list | `[]` | Client CIDRs allowed to reach the listener load balancer. Used only when `type` is LoadBalancer. |
 | bridgelink.listenerService.type | string | `"ClusterIP"` | Service type for the listener Service: ClusterIP, NodePort or LoadBalancer |
 | bridgelink.livenessProbe | object | `{"failureThreshold":3,"httpGet":{"httpHeaders":[{"name":"X-Requested-With","value":"kube-probe"}],"path":"/api/server/version","port":"https","scheme":"HTTPS"},"periodSeconds":20,"timeoutSeconds":5}` | Liveness probe. Enabled by default: it is a plain HTTPS GET and works against any image. Restarts the pod only when the API stops answering at all.  Deliberately /api/server/version, NOT /api/server/status. When the database goes away, getStatus() calls isDatabaseRunning() -> testDatabase(), which blocks on the connection pool, so /status does not return UNAVAILABLE — it HANGS (measured: no response in 10s, while /version answered 200 in 73ms on the same server; tracked as a Core defect). A liveness probe pointed at /status would therefore time out and restart the pod after failureThreshold x periodSeconds of any database outage, which is exactly what liveness must not do: a restart does not fix a database. /version reads an in-memory value and needs no authentication (@DontCheckAuthorized), so it answers iff the JVM and Jetty are actually serving.  kubelet does not verify the certificate on an HTTPS probe, so the self-signed keystore needs no configuration. The X-Requested-With header is required (server.api.require-requested-with, default true) — without it the endpoint returns HTTP 400 even though it needs no authentication. |
-| bridgelink.metrics.enabled | bool | `false` | Turn on the plugin's metrics port, add it to the BridgeLink container as `metrics`, and create the `<release>-bridgelink-metrics` Service. Changes the pod, so BridgeLink restarts on upgrade. |
+| bridgelink.metrics.enabled | bool | `false` | Turn on the plugin's metrics port, add it to the BridgeLink container as `metrics`, and create the `<fullname>-metrics` Service. Changes the pod, so BridgeLink restarts on upgrade. |
 | bridgelink.metrics.port | int | `9140` | Port the plugin listens on, used as the container port and the Service port. Must not be 8443, 8080 or an `extraPorts` port. Set it here, not with `MP_PROMETHEUS_METRICS_PORT` in `extraEnv`. |
 | bridgelink.metrics.service.annotations | object | `{}` | Annotations for the metrics Service. The Service is always ClusterIP. |
 | bridgelink.metrics.serviceMonitor.enabled | bool | `false` | Create a Prometheus Operator ServiceMonitor that scrapes the metrics Service. Needs the ServiceMonitor type in the cluster; leave it off where the Prometheus Operator is not installed. |
