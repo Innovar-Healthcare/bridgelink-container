@@ -87,8 +87,8 @@ bridgelink:
   # Passwords never appear in the pod spec: each one is read from a Secret. Without `existingSecret`,
   # the chart creates `<fullname>-credentials` from the values under `environment` (and
   # `postgres.credentials`). `<fullname>` is the release name when it already contains
-  # `bridgelink`, and `<release>-bridgelink` otherwise; see the README's "Resource names". See the
-  # README's "Passwords and Secrets" section.
+  # `bridgelink`, and `<release>-bridgelink` otherwise. The README's "Resource names" and
+  # "Passwords and Secrets" sections say more.
   credentials:
     # -- Name of a Secret of your own holding the database password and the keystore passwords, for
     # example one created by External Secrets from AWS Secrets Manager. When set, those passwords
