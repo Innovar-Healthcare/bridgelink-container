@@ -9,8 +9,9 @@
 #   - the rules file passes `promtool check rules` and defines exactly the six alerts;
 #   - `promtool test rules` on charts/test/monitoring/prometheus-rules.test.yaml shows each alert
 #     firing and not firing;
-#   - the stopped-channel rule says how long it keeps firing and how to leave out the channels
-#     Channel Coordinator keeps stopped on purpose;
+#   - the stopped-channel rule says how long it keeps firing, which metric leaves out the channels
+#     Channel Coordinator keeps stopped on purpose, how long a channel taken out of the Coordinator
+#     can stay quiet, and which alert covers a channel no server leads;
 #   - every threshold, window and `for` in the rules is marked as an example value;
 #   - every metric the dashboard and rules name is in the sample, which `promtool check metrics`
 #     accepts, and the sample carries only placeholder ids and names;
@@ -238,18 +239,35 @@ else:
             break
         if "#" in l:
             inside.append(l[l.index("#"):])
-    text = "\n".join(above + inside)
+    # Joined into one line without the comment marks, so where the comment wraps does not matter.
+    text = " ".join(l.strip().lstrip("#").strip() for l in above + inside)
     needs = {
         "how long it keeps firing (one day)": r"(?i)\b(one day|1 day|24 hours)\b",
         "Channel Coordinator": r"(?i)channel coordinator",
         "failover": r"(?i)failover",
-        "how to leave channels out (channel_id!~)": r"channel_id!~",
+        "the metric that leaves coordinated channels out": r"bridgelink_coordinator_channel_leader",
+        "the alert for a channel no server leads": r"CoordinatedChannelHasNoLeader",
+        "that alert's expression": r"max by \(channel_id\) \(bridgelink_coordinator_channel_leader\) == 0",
     }
     missing = [k for k, rx in needs.items() if not re.search(rx, text)]
+    # One sentence, so the day the rule keeps firing for does not count as this one.
+    if not any(
+        re.search(r"(?i)\b(tak\w+\b.*\bout|remov\w+)\b", s) and re.search(r"(?i)\b((one|a|1) day|24 hours)\b", s)
+        for s in re.split(r"(?<=[.:;])\s+", text)
+    ):
+        missing.append("that a channel taken out of the Coordinator can stay quiet for up to a day")
     if missing:
         print(f"FAIL: the BridgeLinkChannelStopped comment does not mention: {', '.join(missing)}")
     else:
-        print("PASS: the BridgeLinkChannelStopped comment says how long it fires and how to leave out coordinated channels")
+        print("PASS: the BridgeLinkChannelStopped comment says how long it fires and how coordinated channels are left out")
+    outdated = [k for k, rx in {
+        "a by-hand list of channel ids (channel_id!~)": r"channel_id!~",
+        "that the Coordinator has no metric": r"(?i)no metric of its own",
+    }.items() if re.search(rx, text)]
+    if outdated:
+        print(f"FAIL: the BridgeLinkChannelStopped comment still gives: {', '.join(outdated)}")
+    else:
+        print("PASS: the BridgeLinkChannelStopped comment no longer asks for a list of coordinated channels")
 
 # The first comment block in the file names the example values.
 first = []
