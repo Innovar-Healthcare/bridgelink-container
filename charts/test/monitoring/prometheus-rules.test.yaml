@@ -94,6 +94,174 @@ tests:
         alertname: BridgeLinkChannelStopped
         exp_alerts: []
 
+  # Channels Channel Coordinator manages. It reports bridgelink_coordinator_channel_leader for each
+  # one: 1 on the server that leads the channel, 0 on the others, and no series on a server that has
+  # been drained or once the channel is set to Stopped. `stale` ends a series the way a scrape that
+  # no longer carries it does.
+  #
+  # bl-0 leads and runs the channel, then bl-1 takes it over: stopped on bl-0 on purpose.
+  - name: a coordinated channel does not fire on the old leader after a failover, or on a server that does not lead it
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x30 0x30'
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="stopped"}'
+        values: '0x30 1x30'
+      - series: 'bridgelink_coordinator_channel_leader{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001"}'
+        values: '1x30 0x30'
+      - series: 'bridgelink_channel_state{instance="bl-1:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '0x30 1x30'
+      - series: 'bridgelink_channel_state{instance="bl-1:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="stopped"}'
+        values: '1x30 0x30'
+      - series: 'bridgelink_coordinator_channel_leader{instance="bl-1:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001"}'
+        values: '0x30 1x30'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+
+  # A drained server reports no leader series at all once it has given its channels up, so there is
+  # no current 0 to match. It stays quiet for as long as the server stays drained.
+  - name: a coordinated channel does not fire on a drained server
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x30 0x720'
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="stopped"}'
+        values: '0x30 1x720'
+      - series: 'bridgelink_coordinator_channel_leader{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001"}'
+        values: '1x30 stale'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+      - eval_time: 12h
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+
+  # Set to Stopped by a person: the leader stops the channel and gives it up, and then no server
+  # reports a leader series for it.
+  - name: a coordinated channel a person sets to Stopped does not fire on any server
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x30 0x30'
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="stopped"}'
+        values: '0x30 1x30'
+      - series: 'bridgelink_coordinator_channel_leader{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001"}'
+        values: '1x30 stale'
+      - series: 'bridgelink_channel_state{instance="bl-1:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '0x60'
+      - series: 'bridgelink_channel_state{instance="bl-1:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="stopped"}'
+        values: '1x60'
+      - series: 'bridgelink_coordinator_channel_leader{instance="bl-1:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001"}'
+        values: '0x30 stale'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+
+  # The server that leads the channel should be running it, so there it still fires.
+  - name: a coordinated channel that is not started on its leader fires
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x30 0x30'
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="paused"}'
+        values: '0x30 1x30'
+      - series: 'bridgelink_coordinator_channel_leader{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: bl-0:9140
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000001
+            exp_annotations:
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 on bl-0:9140 is no longer started
+
+  # Channel 1 is coordinated and running; channel 2 on the same server is not coordinated.
+  - name: a channel the Coordinator does not manage fires on a server that has the Coordinator
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x60'
+      - series: 'bridgelink_coordinator_channel_leader{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001"}'
+        values: '1x60'
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000002",state="started"}'
+        values: '1x30 0x30'
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000002",state="stopped"}'
+        values: '0x30 1x30'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: bl-0:9140
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000002
+            exp_annotations:
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000002 on bl-0:9140 is no longer started
+
+  # Each server is judged by its own leader series, never another's for the same channel id.
+  - name: a leader series on one server does not quiet the same channel on another
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x30 0x30'
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="stopped"}'
+        values: '0x30 1x30'
+      - series: 'bridgelink_channel_state{instance="bl-1:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '0x60'
+      - series: 'bridgelink_channel_state{instance="bl-1:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="stopped"}'
+        values: '1x60'
+      - series: 'bridgelink_coordinator_channel_leader{instance="bl-1:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: bl-0:9140
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000001
+            exp_annotations:
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 on bl-0:9140 is no longer started
+
+  # Taken out of the Coordinator at 30 minutes, then stopped at 60. Looking a day back for the leader
+  # series, which the drained server needs, keeps this quiet for up to a day; after that it fires.
+  - name: a channel taken out of the Coordinator is quiet for up to a day and then fires
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x60 0x1440'
+      - series: 'bridgelink_channel_state{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="stopped"}'
+        values: '0x60 1x1440'
+      - series: 'bridgelink_coordinator_channel_leader{instance="bl-0:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001"}'
+        values: '1x30 stale'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+      - eval_time: 24h45m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: bl-0:9140
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000001
+            exp_annotations:
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 on bl-0:9140 is no longer started
+
   # ---- BridgeLinkQueueGrowing --------------------------------------------------------------
   # Rising from 0 to 600 over an hour: well above the threshold and higher than before.
   - name: a queue that keeps growing fires
