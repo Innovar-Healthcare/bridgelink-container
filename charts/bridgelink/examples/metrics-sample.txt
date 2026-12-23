@@ -1,6 +1,7 @@
 # Sample output of the Prometheus Metrics plugin's /metrics, from BridgeLink 27.3.0 with three
 # channels: two started, one stopped with five messages queued. Captured from a test server; the
-# server id, channel ids and channel and connector names are replaced by placeholders.
+# server id, channel ids and channel and connector names are replaced by placeholders. The
+# bridgelink_coordinator_channel_leader lines were added by hand from the metric's definition.
 # HELP bridgelink_channel_info Each deployed channel's name, valued 1.
 # TYPE bridgelink_channel_info gauge
 bridgelink_channel_info{channel_id="00000000-0000-0000-0000-000000000001",channel_name="Example ADT inbound"} 1
@@ -53,6 +54,10 @@ bridgelink_connector_info{channel_id="00000000-0000-0000-0000-000000000003",conn
 # TYPE bridgelink_connector_queue_messages gauge
 bridgelink_connector_queue_messages{channel_id="00000000-0000-0000-0000-000000000001",connector_id="0"} 0.0
 bridgelink_connector_queue_messages{channel_id="00000000-0000-0000-0000-000000000003",connector_id="1"} 5.0
+# HELP bridgelink_coordinator_channel_leader 1 on the server that leads the coordinated channel, 0 on the others.
+# TYPE bridgelink_coordinator_channel_leader gauge
+bridgelink_coordinator_channel_leader{channel_id="00000000-0000-0000-0000-000000000001"} 1.0
+bridgelink_coordinator_channel_leader{channel_id="00000000-0000-0000-0000-000000000003"} 0.0
 # HELP bridgelink_database_pool_connections_idle Connections open and not lent out in BridgeLink's database pool. Can be up to a second old.
 # TYPE bridgelink_database_pool_connections_idle gauge
 bridgelink_database_pool_connections_idle{pool="main"} 2.0
