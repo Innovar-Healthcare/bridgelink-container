@@ -856,7 +856,8 @@ nothing. Both need the Prometheus Metrics plugin, and the chart does not install
 
 Both are built against
 [metrics-sample.txt](https://github.com/Innovar-Healthcare/bridgelink-container/blob/main/charts/bridgelink/examples/metrics-sample.txt),
-a sample of what the plugin reports, with its ids and names replaced by placeholders.
+a sample of what the plugin reports, Channel Coordinator's metric included, with its ids and names
+replaced by placeholders.
 
 ## Pod Security
 

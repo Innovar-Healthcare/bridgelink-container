@@ -32,16 +32,22 @@ groups:
       # Channel Coordinator keeps a polling channel stopped on every server but its leader, and
       # stops it on the old leader at every failover and drain. The rule leaves those servers out
       # through bridgelink_coordinator_channel_leader, which is 1 on the leader and 0 on the others.
-      # It still fires on a leader that is not running its channel.
+      # It still fires on a server that reports 1 and is not running the channel, a channel paused
+      # through the Coordinator included.
       #
       # A drained server stops reporting that metric, so the rule looks back one day for it. Keep
       # the two [1d] windows the same: with a shorter second one, a drained server starts to fire
       # late. Because of that lookback, a channel taken out of the Coordinator can stay quiet here
       # for up to one day.
       #
-      # A channel a person sets to Stopped in the Coordinator does not fire here. For a channel that
-      # should be running and that no server leads, add the Coordinator's own alert,
-      # CoordinatedChannelHasNoLeader, with `for: 3m` and this expression:
+      # A channel a person sets to Stopped in the Coordinator does not fire here. Nor does one whose
+      # coordination is disabled but that is still in the Coordinator's list: it reads 0 on every
+      # server, even the one still running it. To have this rule watch such a channel again, remove
+      # it from the Coordinator.
+      #
+      # For a channel that should be running and that no server leads, add the Coordinator's own
+      # alert, CoordinatedChannelHasNoLeader, with `for: 3m` and the expression below. It also fires
+      # for as long as a channel's coordination is disabled.
       #   max by (channel_id) (bridgelink_coordinator_channel_leader) == 0
       - alert: BridgeLinkChannelStopped
         expr: |
