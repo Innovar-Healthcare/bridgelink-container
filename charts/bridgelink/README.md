@@ -1,6 +1,6 @@
 # bridgelink
 
-![Version: 0.12.3](https://img.shields.io/badge/Version-0.12.3-informational?style=flat-square)
+![Version: 0.12.4](https://img.shields.io/badge/Version-0.12.4-informational?style=flat-square)
 ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square)
 ![AppVersion: 26.9.0](https://img.shields.io/badge/AppVersion-26.9.0-informational?style=flat-square)
 
@@ -41,7 +41,7 @@ SERVER_ID=$(uuidgen | tr '[:upper:]' '[:lower:]')
 echo "$SERVER_ID"
 
 # Install the chart
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.3 \
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.4 \
   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID"
 ```
 
@@ -63,7 +63,7 @@ bridgelink:
 ```
 
 ```bash
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.3 -f values.yaml
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.4 -f values.yaml
 ```
 
 ### From a checkout
@@ -236,7 +236,7 @@ helm uninstall bridgelink
 > release's BridgeLink service:
 >
 > ```bash
-> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.3 \
+> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.4 \
 >   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID" \
 >   --set webadmin.enabled=true --set webadmin.acceptLicense=true
 > ```
@@ -850,8 +850,9 @@ nothing. Both need the Prometheus Metrics plugin, and the chart does not install
   pool, a server that is not OK, and a server Prometheus cannot scrape. Add the file to
   Prometheus's `rule_files`, or, with the Prometheus Operator, put its `groups` under the `spec` of
   a PrometheusRule resource. Every threshold, window and `for` in it is an example value, listed
-  at the top of the file; edit them for your traffic. The stopped-channel rule's comment says how
-  to leave out channels that Channel Coordinator keeps stopped on purpose.
+  at the top of the file; edit them for your traffic. The stopped-channel rule leaves out channels
+  that Channel Coordinator keeps stopped on purpose, and its comment gives the alert to add for a
+  coordinated channel that no server leads.
 
 Both are built against
 [metrics-sample.txt](https://github.com/Innovar-Healthcare/bridgelink-container/blob/main/charts/bridgelink/examples/metrics-sample.txt),

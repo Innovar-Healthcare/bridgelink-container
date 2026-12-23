@@ -848,8 +848,9 @@ nothing. Both need the Prometheus Metrics plugin, and the chart does not install
   pool, a server that is not OK, and a server Prometheus cannot scrape. Add the file to
   Prometheus's `rule_files`, or, with the Prometheus Operator, put its `groups` under the `spec` of
   a PrometheusRule resource. Every threshold, window and `for` in it is an example value, listed
-  at the top of the file; edit them for your traffic. The stopped-channel rule's comment says how
-  to leave out channels that Channel Coordinator keeps stopped on purpose.
+  at the top of the file; edit them for your traffic. The stopped-channel rule leaves out channels
+  that Channel Coordinator keeps stopped on purpose, and its comment gives the alert to add for a
+  coordinated channel that no server leads.
 
 Both are built against
 [metrics-sample.txt](https://github.com/Innovar-Healthcare/bridgelink-container/blob/main/charts/bridgelink/examples/metrics-sample.txt),
