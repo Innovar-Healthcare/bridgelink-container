@@ -1,7 +1,8 @@
 # Example values: every threshold, window and `for` below is a starting point, not a
 # recommendation. Each one carries "# example value"; edit them to suit each site's traffic.
 #
-#   BridgeLinkChannelStopped    not started for 5m, after being started at some point in the last 1d
+#   BridgeLinkChannelStopped    not started for 5m, after being started at some point in the last 1d;
+#                               leaves out a server Channel Coordinator keeps the channel stopped on
 #   BridgeLinkQueueGrowing      queue above 100 messages and higher than 15m ago, for 10m
 #   BridgeLinkChannelErrorRate  errored above 5% of received over 15m, with at least 20 received, for 5m
 #   BridgeLinkDatabasePoolFull  90% of the pool's connections in use, or any thread waiting, for 5m
@@ -22,21 +23,43 @@ groups:
   - name: bridgelink
     rules:
       # A channel that was started and is now in any other state: stopped, paused, halted (which
-      # reads as stopped) or stuck between states. It fires only for a channel that was started at
-      # some point in the last day, so a channel stopped since Prometheus first saw it does not
-      # fire. It keeps firing until the channel starts again, or for up to one day after it was
-      # last started (the 1d lookback), then resolves even if the channel is still stopped.
+      # reads as stopped) or stuck between states, except on a server that Channel Coordinator keeps
+      # it stopped on. It fires only for a channel that was started at some point in the last day,
+      # so a channel stopped since Prometheus first saw it does not fire. It keeps firing until the
+      # channel starts again, or for up to one day after it was last started (the 1d lookback), then
+      # resolves even if the channel is still stopped.
       #
-      # Channel Coordinator keeps a polling channel stopped on every node but its leader, and stops
-      # it on the old leader at every failover and drain, so a coordinated channel can fire here on
-      # a failover. To leave such channels out, add their ids to both selectors, by channel id,
-      # since Coordinator reports no metric of its own yet:
-      #   bridgelink_channel_state{state="started", channel_id!~"<id>|<id>"}
+      # Channel Coordinator keeps a polling channel stopped on every server but its leader, and
+      # stops it on the old leader at every failover and drain. The rule leaves those servers out
+      # through bridgelink_coordinator_channel_leader, which is 1 on the leader and 0 on the others.
+      # It still fires on a server that reports 1 and is not running the channel, a channel paused
+      # through the Coordinator included.
+      #
+      # A drained server stops reporting that metric, so the rule looks back one day for it. Keep
+      # the two [1d] windows the same: with a shorter second one, a drained server starts to fire
+      # late. Because of that lookback, a channel taken out of the Coordinator can stay quiet here
+      # for up to one day.
+      #
+      # A channel a person sets to Stopped in the Coordinator does not fire here. Nor does one whose
+      # coordination is disabled but that is still in the Coordinator's list: it reads 0 on every
+      # server, even the one still running it. To have this rule watch such a channel again, remove
+      # it from the Coordinator.
+      #
+      # For a channel that should be running and that no server leads, add the Coordinator's own
+      # alert, CoordinatedChannelHasNoLeader, with `for: 3m` and the expression below. It also fires
+      # for as long as a channel's coordination is disabled.
+      #   max by (channel_id) (bridgelink_coordinator_channel_leader) == 0
       - alert: BridgeLinkChannelStopped
         expr: |
           max by (instance, job, channel_id) (bridgelink_channel_state{state="started"}) == 0
           and on (instance, job, channel_id)
           max by (instance, job, channel_id) (max_over_time(bridgelink_channel_state{state="started"}[1d])) == 1  # example value
+          unless on (instance, job, channel_id)
+          (
+            max by (instance, job, channel_id) (max_over_time(bridgelink_coordinator_channel_leader[1d]))  # example value
+            unless on (instance, job, channel_id)
+            max by (instance, job, channel_id) (bridgelink_coordinator_channel_leader) == 1
+          )
         for: 5m  # example value
         labels:
           severity: warning
