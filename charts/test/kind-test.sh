@@ -5,8 +5,8 @@
 # it: that BridgeLink becomes ready, that an upgrade never runs two BridgeLink pods at once, that a
 # message stored encrypted stays readable after the pod is replaced (keystore on the claim, then
 # from a Secret, then from one made with keytool before any server ran), that turning the cluster
-# on beside a running pod is refused, that a channel listener on an extra port answers through the
-# listener Service, that the metrics block puts the metrics port on a ClusterIP Service of its own
+# on beside a running pod is refused, and so is a new image while cluster pods exist, that a channel
+# listener on an extra port answers through the listener Service, that the metrics block puts the metrics port on a ClusterIP Service of its own
 # and its settings, the token from a Secret included, reach mirth.properties, that the bundled
 # PostgreSQL really runs the config the chart ships, that no password is ever in a Deployment, that
 # BridgeLink, with WebAdmin and the standard Kubernetes options set (service account, pull secret,
@@ -618,6 +618,47 @@ fi
 kill "$PF_PID" 2>/dev/null; wait "$PF_PID" 2>/dev/null; PF_PID=""
 h uninstall ks --wait --timeout 5m >/dev/null 2>&1
 k delete pvc -l app.kubernetes.io/instance=ks --ignore-not-found >/dev/null 2>&1
+
+# ---- 6c. a new image over running cluster pods --------------------------------------------------
+info "6c. a new BridgeLink image is refused while cluster pods exist, and accepted once they are gone"
+# Two versions must not run on one database. The tags name images that need not exist: a pod that
+# cannot pull its image still counts, so this needs no ready pod, no database and no real keystore.
+CL_SETS=(--set bridgelink.cluster.enabled=true --set bridgelink.keystore.existingSecret=cl-keystore
+  --set bridgelink.replicaCount=2 --set postgres.enabled=false
+  --set-string bridgelink.environment.MP_DATABASE_URL=jdbc:postgresql://nowhere:5432/none
+  --set-string bridgelink.environment.SERVER_ID=5e6f7a8b-9c0d-4e1f-8a2b-4c5d6e7f8a9b)
+cl_pods() { k get pods -l app=bl,app.kubernetes.io/instance=cl -o name; }
+cl_wait() {   # <some|none>; up to 3 minutes for the release to have pods, or none
+  local got
+  for _ in $(seq 1 90); do
+    got="$(cl_pods)" && { [ "$1" = some ] && [ -n "$got" ] || [ "$1$got" = none ]; } && return 0
+    sleep 2
+  done
+  return 1
+}
+if h install cl "$CHART" "${CL_SETS[@]}" --set-string bridgelink.image.tag=27.3.0 >/dev/null; then
+  cl_wait some || bad "the cluster release did not create a pod"
+  if h upgrade cl "$CHART" "${CL_SETS[@]}" --set-string bridgelink.image.tag=27.3.1 >/dev/null 2>"$WORK/cl.err"; then
+    bad "a new image was accepted while a cluster pod exists"
+  elif grep -qF "bridgelink.replicaCount=0" "$WORK/cl.err"; then
+    ok "a new image is refused, saying to set bridgelink.replicaCount=0 first"
+  else
+    bad "the new image was refused, but not as expected: $(head -c 400 "$WORK/cl.err")"
+  fi
+  h upgrade cl "$CHART" "${CL_SETS[@]}" --set-string bridgelink.image.tag=27.3.0 \
+    --set-string bridgelink.podAnnotations.note=changed >/dev/null \
+    && ok "a settings change with the same image is accepted" || bad "a settings change with the same image was refused"
+  h upgrade cl "$CHART" "${CL_SETS[@]}" --set-string bridgelink.image.tag=27.3.0 --set bridgelink.replicaCount=0 >/dev/null
+  if cl_wait none \
+     && h upgrade cl "$CHART" "${CL_SETS[@]}" --set-string bridgelink.image.tag=27.3.1 >/dev/null; then
+    ok "the new image is accepted once every pod is gone"
+  else
+    bad "the new image was not accepted after replicaCount=0"; cl_pods
+  fi
+else
+  bad "a cluster release did not install"
+fi
+h uninstall cl --wait --timeout 5m >/dev/null 2>&1
 
 # ---- 7. restricted namespace, external database -----------------------------------------------
 info "7. restricted Pod Security Standard, with WebAdmin and an external database standing in for RDS"
