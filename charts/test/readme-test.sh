@@ -9,6 +9,8 @@
 #     and for one named acme;
 #   - every svc/, deployment/, deploy/, statefulset/ and sts/ reference in the README uses the <fullname> placeholder,
 #     so a name that is right for one release name only cannot come back;
+#   - the steps for a new cluster, under "Setting one up", make every Secret and key that the pods
+#     read with the values those steps give, so the pods can start;
 #   - the README in the packaged chart links the EKS example values file with a full URL, since a
 #     relative link leads nowhere outside GitHub;
 #   - no file this check covers carries an internal tracker key.
@@ -180,6 +182,88 @@ if fixed:
 else:
     print("PASS: every svc/, deployment/, deploy/, statefulset/ and sts/ reference uses <fullname>")
 PY
+fi
+
+# ---- the steps for a new cluster --------------------------------------------------------------
+info "The steps for a new cluster"
+if present "$README"; then
+  # Splits the section into its values, and the Secrets and keys its commands make.
+  py_check "$README" "$WORK/new-cluster-values.yaml" "$WORK/new-cluster-secrets.json" <<'PY'
+import json, re, sys, textwrap
+
+text = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"^### Setting one up\n(.*?)^##+ ", text, re.S | re.M)
+if not m:
+    print("FAIL: no '### Setting one up' section")
+    sys.exit(0)
+section = m.group(1)
+values = [textwrap.dedent(b) for b in re.findall(r"^ *```yaml\n(.*?)^ *```", section, re.S | re.M)]
+if len(values) != 1:
+    print(f"FAIL: 'Setting one up' has {len(values)} yaml blocks, expected the one with its values")
+    sys.exit(0)
+
+made = {}
+commands = re.sub(r"\\\n\s*", " ", section)  # a command wrapped with backslashes is one line
+for name, rest in re.findall(r"kubectl create secret generic ([\w.-]+)([^\n`]*)", commands):
+    keys = made.setdefault(name, [])
+    for arg in re.findall(r"--from-(?:file|literal)[= ](\S+)", rest):
+        # --from-file=PATH, with no key, names the key after the file.
+        keys.append(arg.split("=", 1)[0].rsplit("/", 1)[-1])
+open(sys.argv[2], "w", encoding="utf-8").write(values[0])
+json.dump(made, open(sys.argv[3], "w", encoding="utf-8"))
+print(f"PASS: 'Setting one up' gives its values, and commands that make: {', '.join(sorted(made)) or 'no Secret'}")
+PY
+
+  if [ -f "$WORK/new-cluster-values.yaml" ]; then
+    if helm template bridgelink "$CHART" -f "$WORK/new-cluster-values.yaml" \
+        > "$WORK/new-cluster.yaml" 2> "$WORK/new-cluster.err"; then
+      py_check "$WORK/new-cluster.yaml" "$WORK/new-cluster-secrets.json" <<'PY'
+import json, sys, yaml
+
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1], encoding="utf-8")) if d]
+have = {k: set(v) for k, v in json.load(open(sys.argv[2], encoding="utf-8")).items()}
+for d in docs:
+    if d["kind"] == "Secret":
+        have.setdefault(d["metadata"]["name"], set()).update({**(d.get("data") or {}), **(d.get("stringData") or {})})
+
+# Every Secret the pods cannot start without: (name, key), or (name, None) for the whole Secret.
+reads = set()
+sets = [d for d in docs if d["kind"] == "StatefulSet"]
+for d in sets:
+    spec = d["spec"]["template"]["spec"]
+    for c in spec["containers"] + (spec.get("initContainers") or []):
+        for e in c.get("env") or []:
+            ref = (e.get("valueFrom") or {}).get("secretKeyRef")
+            if ref and not ref.get("optional"):
+                reads.add((ref["name"], ref["key"]))
+        for e in c.get("envFrom") or []:
+            ref = e.get("secretRef")
+            if ref and not ref.get("optional"):
+                reads.add((ref["name"], None))
+    for v in spec.get("volumes") or []:
+        sources = [("secretName", v["secret"])] if "secret" in v else []
+        sources += [("name", s["secret"]) for s in (v.get("projected") or {}).get("sources") or [] if "secret" in s]
+        for field, s in sources:
+            if not s.get("optional"):
+                reads |= {(s[field], i["key"]) for i in s.get("items") or []} or {(s[field], None)}
+
+missing = []
+for name, key in sorted(reads, key=str):
+    if name not in have:
+        missing.append(f"Secret {name}" + (f" (key {key})" if key else ""))
+    elif key and key not in have[name]:
+        missing.append(f"key {key} in Secret {name}")
+if not sets or not reads:
+    print("FAIL: the values in 'Setting one up' render no StatefulSet that reads a Secret, so there is nothing to check")
+elif missing:
+    print(f"FAIL: the pods of a new cluster read what no step in 'Setting one up' makes: {'; '.join(missing)}")
+else:
+    print(f"PASS: 'Setting one up' makes all {len(reads)} Secret keys the pods of a new cluster read")
+PY
+    else
+      bad "helm template fails with the values in 'Setting one up': $(cat "$WORK/new-cluster.err")"
+    fi
+  fi
 fi
 
 # ---- the README in the packaged chart ---------------------------------------------------------
