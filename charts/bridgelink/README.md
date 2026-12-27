@@ -430,13 +430,20 @@ StatefulSet's name in a pod label, and a label holds 63 characters.
 
 ### Scaling and restarting
 
-Change `bridgelink.replicaCount` and upgrade. New pods start one at a time, and removed pods finish
-the messages in hand first.
+Change `bridgelink.replicaCount` and upgrade. New pods start one at a time.
 
 A changed setting, or `kubectl rollout restart statefulset/<fullname>-bl`, replaces the pods one at a
 time while the others keep working. If a new pod never becomes ready, for example because of a wrong
 setting, the update stops there. Correct the setting and upgrade again, then delete the stuck pod:
 Kubernetes does not replace it by itself.
+
+**Not every listener finishes its messages when a pod stops**, whether you scale down, restart or
+upgrade:
+
+- An MLLP or TCP Listener finishes the messages in hand first, within the pod's 120 seconds.
+- **An HTTP Listener does not wait.** Requests in progress are cut off, and their senders get no answer
+  and must send them again. The messages stay unfinished; see [Message recovery](#message-recovery).
+- A Web Service Listener waits one second, then disconnects its senders.
 
 ### Stopping every pod before an upgrade
 
@@ -503,8 +510,9 @@ Stopped, so the plugin decides where it runs.
 
 When a channel starts, BridgeLink normally finishes the messages that its last run left unfinished. In
 a cluster those may be messages another pod is still working on, and they would be sent twice. So
-recovery is off, and **messages a crashed pod left unfinished are not sent**. They stay in the message
-history marked incomplete, and the Data Pruner does not remove them. A sender that waits for an
+recovery is off, and **messages a pod left unfinished are not sent**, whether it crashed or
+[stopped with HTTP requests in progress](#scaling-and-restarting). They stay in the message history
+marked incomplete, and the Data Pruner does not remove them. A sender that waits for an
 acknowledgement, as MLLP senders do, sends them again.
 
 With Channel Coordinator on **every** pod, recovery leaves alone a channel that another live pod is
@@ -518,8 +526,8 @@ running, so you can turn it on. Take two upgrades:
   the message history first.
 - **Turn it off before you remove the plugin.** Without the plugin on every pod, messages are sent
   twice.
-- To finish a crashed pod's messages while other pods run the channel, stop the channel on every
-  server, then start it.
+- To finish the messages a crashed or stopped pod left while other pods run the channel, stop the
+  channel on every server, then start it.
 
 ## Exposing BridgeLink
 

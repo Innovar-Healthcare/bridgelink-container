@@ -32,7 +32,8 @@ spec:
   serviceAccountName: {{ include "bridgelink.serviceAccountName" . }}
   {{- end }}
   {{- if $cluster }}
-  # Time to finish the messages in hand: with message recovery off, one cut short is not sent again.
+  # Time for an MLLP or TCP Listener to finish the messages in hand: with message recovery off, one
+  # cut short is not sent again. An HTTP Listener does not wait, so its senders must send again.
   terminationGracePeriodSeconds: 120
   {{- end }}
   {{- with .Values.imagePullSecrets }}
