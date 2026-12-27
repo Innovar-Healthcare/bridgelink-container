@@ -61,6 +61,13 @@ Create the name of the service account to use
 {{- end }}
 
 {{/*
+The BridgeLink image, as the container names it.
+*/}}
+{{- define "bridgelink.image" -}}
+{{- .Values.bridgelink.image.repository }}:{{ .Values.bridgelink.image.tag | default .Chart.AppVersion }}
+{{- end }}
+
+{{/*
 WebAdmin selector labels. Deliberately NOT built on bridgelink.selectorLabels: the BridgeLink
 Service selects on `app: bl`, so WebAdmin pods carrying it would receive BridgeLink traffic.
 */}}

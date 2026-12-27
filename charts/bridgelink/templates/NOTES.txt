@@ -1,3 +1,4 @@
+{{- $cluster := include "bridgelink.cluster.enabled" . -}}
 Thank you for installing {{ .Chart.Name }}.
 
 Your release is named {{ .Release.Name }}.
@@ -8,8 +9,12 @@ Server ID: {{ . }}
 
 Server ID: set through bridgelink.extraEnv.
 {{- end }}
-  Record it: BridgeLink licenses are issued against this ID. Keep it for the life of this server,
+  Record it: BridgeLink licenses are issued against this ID. Keep it for the life of this server
+{{- if $cluster }} cluster.
+  All of its pods run as this ID. Never run another release with it against the same database.
+{{- else }},
   and never run two servers with the same ID against one database.
+{{- end }}
 {{- if eq (include "bridgelink.serverId" .) (include "bridgelink.legacyServerId" .) }}
 {{- if not (trim (toString (.Values.bridgelink.environment.SERVER_ID | default ""))) }}
   This upgrade set no ID, so it uses the one every install shared before chart 0.9.0. If this
@@ -111,7 +116,19 @@ Database connection (bundled PostgreSQL):
   For production, set postgres.enabled=false and use an external database such as Amazon RDS.
 {{- end }}
 
-{{- if and (not .Values.bridgelink.persistence.enabled) (not .Values.bridgelink.keystore.existingSecret) }}
+{{- if $cluster }}
+
+This is a cluster of {{ .Values.bridgelink.replicaCount }} BridgeLink pods, which start one at a time. Watch them with:
+  kubectl get pods --namespace {{ .Release.Namespace }} -l app=bl,app.kubernetes.io/instance={{ .Release.Name }} -w
+{{- if eq (include "bridgelink.cluster.recovery" .) "true" }}
+
+WARNING: message recovery is on. It is safe only while the Channel Coordinator plugin is loaded and
+  licensed on every pod, which this chart does not check. Without it, messages are sent twice.
+{{- end }}
+
+Back up Secret {{ .Values.bridgelink.keystore.existingSecret }}: it holds the data-encryption key and TLS certificate every pod uses, and
+encrypted message content cannot be read without them. See "Running a cluster" in the chart README.
+{{- else if and (not .Values.bridgelink.persistence.enabled) (not .Values.bridgelink.keystore.existingSecret) }}
 
 WARNING: appdata is an emptyDir and no keystore Secret is set. Whenever the BridgeLink pod is
   replaced (node drain, upgrade, rescheduling) it starts with a new data-encryption key, and message
@@ -123,7 +140,7 @@ Back up appdata/keystore.jks and its passwords: they hold the data-encryption ke
 certificate, and encrypted message content cannot be read without them. See the chart README.
 {{- end }}
 
-{{ if or .Values.bridgelink.startupProbe .Values.bridgelink.readinessProbe }}
+{{ if and (not $cluster) (or .Values.bridgelink.startupProbe .Values.bridgelink.readinessProbe) }}
 NOTE — you have enabled the exec probes. Check your image carries the probe binary:
 
   startupProbe/readinessProbe exec /opt/bridgelink/bootstrap/BridgeLinkHealthcheck, which is
@@ -131,10 +148,10 @@ NOTE — you have enabled the exec probes. Check your image carries the probe bi
   probe exhausts its failureThreshold, and the kubelet restarts the container in a loop.
 
   This release is using image:
-    {{ .Values.bridgelink.image.repository }}:{{ .Values.bridgelink.image.tag | default .Chart.AppVersion }}
+    {{ include "bridgelink.image" . }}
 
   Confirm with:
-    docker image inspect {{ .Values.bridgelink.image.repository }}:{{ .Values.bridgelink.image.tag | default .Chart.AppVersion }} --format '{{ "{{" }}.Config.Healthcheck{{ "}}" }}'
+    docker image inspect {{ include "bridgelink.image" . }} --format '{{ "{{" }}.Config.Healthcheck{{ "}}" }}'
 
   A non-empty Healthcheck means the probe is present. If it is empty, unset these two probes:
     --set bridgelink.startupProbe=null --set bridgelink.readinessProbe=null

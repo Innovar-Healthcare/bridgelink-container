@@ -3,18 +3,18 @@
 # Installs charts/bridgelink on a throwaway kind cluster and checks how it behaves at runtime.
 # `helm template` in chart.yml checks what the chart renders; this checks what Kubernetes does with
 # it: that BridgeLink becomes ready, that an upgrade never runs two BridgeLink pods at once, that a
-# message stored encrypted stays readable after the pod is replaced (keystore on the claim, then from
-# a Secret), that a channel listener on an extra port answers through the listener Service, that the
-# metrics block puts the metrics port on a ClusterIP Service of its own and its settings, the token
-# from a Secret included, reach mirth.properties, that the
-# bundled PostgreSQL really runs the config the chart ships, that no password is ever in a
-# Deployment, that BridgeLink, with WebAdmin and the standard Kubernetes options set (service
-# account, pull secret, passwords from a Secret of its own, extra volume), runs in a namespace
-# enforcing the "restricted" Pod Security Standard against an external database,
-# that the Services survive type changes on upgrade and print their load balancer
-# hostname in the install notes, that a new install without a server ID is refused while an
-# upgraded server keeps the ID it had, and that a plugin installs both from a download URL
-# (EXTENSIONS_DOWNLOAD) and from a claim mounted at custom-extensions.
+# message stored encrypted stays readable after the pod is replaced (keystore on the claim, then
+# from a Secret, then from one made with keytool before any server ran), that turning the cluster
+# on beside a running pod is refused, and so is a new image while cluster pods exist, that a channel
+# listener on an extra port answers through the listener Service, that the metrics block puts the metrics port on a ClusterIP Service of its own
+# and its settings, the token from a Secret included, reach mirth.properties, that the bundled
+# PostgreSQL really runs the config the chart ships, that no password is ever in a Deployment, that
+# BridgeLink, with WebAdmin and the standard Kubernetes options set (service account, pull secret,
+# passwords from a Secret of its own, extra volume), runs in a namespace enforcing the "restricted"
+# Pod Security Standard against an external database, that the Services survive type changes on
+# upgrade and print their load balancer hostname in the install notes, that a new install without a
+# server ID is refused while an upgraded server keeps the ID it had, and that a plugin installs
+# both from a download URL (EXTENSIONS_DOWNLOAD) and from a claim mounted at custom-extensions.
 #
 # Lives under charts/ rather than test/ on purpose: build-images.yml runs the full multi-arch image
 # build for any change under test/**, and a chart-only change should not pay for that.
@@ -289,6 +289,32 @@ max_heap_mib() {
 # True when <got> MB is <want> MB or up to 10% under it: some collectors report the heap minus a
 # survivor space.
 heap_is() { [ -n "$1" ] && [ "$1" -le "$2" ] && [ "$1" -ge $(( $2 * 9 / 10 )) ]; }
+# Creates and deploys channel CHANNEL_ID, which stores content encrypted, sends it MARKER, and checks
+# that the database holds it encrypted and that it reads back. Needs forward and login first, and
+# VERSION. Sets MSG_ID.
+store_encrypted_message() {   # <channel name>
+  local code local_id enc plain
+  channel_json "$VERSION" "$CHANNEL_ID" "$1" > "$WORK/channel.json"
+  code="$(api POST /channels -H 'Content-Type: application/json' --data-binary @"$WORK/channel.json" -o "$WORK/out" -w '%{http_code}')"
+  [ "$code" = "200" ] || { bad "creating the channel returned HTTP $code"; cat "$WORK/out"; }
+  code="$(api POST "/channels/$CHANNEL_ID/_deploy" -o "$WORK/out" -w '%{http_code}')"
+  [ "$code" = "204" ] || { bad "deploying the channel returned HTTP $code"; cat "$WORK/out"; }
+  MSG_ID="$(api POST "/channels/$CHANNEL_ID/messages" -H 'Content-Type: text/plain' -H 'Accept: application/json' \
+    --data-binary "$MARKER" | grep -o '[0-9][0-9]*' | head -1)"
+  local_id="$(SQL_BL "select local_channel_id from d_channels where channel_id='$CHANNEL_ID'")"
+  if [ -z "$MSG_ID" ] || [ -z "$local_id" ]; then
+    bad "no message stored (message id '$MSG_ID', local channel id '$local_id')"; dump
+    return
+  fi
+  # Proves the content really is encrypted at rest, so readability later depends on the key.
+  enc="$(SQL_BL "select count(*) from d_mc$local_id where message_id=$MSG_ID and is_encrypted")"
+  plain="$(SQL_BL "select count(*) from d_mc$local_id where message_id=$MSG_ID and content like '%$MARKER%'")"
+  [ "${enc:-0}" -gt 0 ] 2>/dev/null && [ "$plain" = "0" ] \
+    && ok "message $MSG_ID is stored encrypted ($enc content rows, none in plain text)" \
+    || bad "message $MSG_ID is not stored encrypted (encrypted rows: $enc, plain-text rows: $plain)"
+  [ "$(message_readable)" -ge 1 ] && ok "message $MSG_ID reads back decrypted" \
+    || bad "message $MSG_ID does not read back before any pod replacement"
+}
 info "3. a message stored encrypted is still readable after the BridgeLink pod is replaced"
 # The data-encryption key exists only in appdata/keystore.jks. If appdata does not survive the pod,
 # the replacement generates a new key and the message below can no longer be decrypted.
@@ -311,26 +337,7 @@ HEAP="$(max_heap_mib)"
 heap_is "$HEAP" 1536 && ok "the JVM's maximum heap is ${HEAP} MB, 75% of the 2Gi memory limit" \
   || bad "the JVM's maximum heap is '${HEAP}' MB, want about 1536 (75% of the 2Gi limit)"
 VERSION="$(api GET /server/version)"
-channel_json "$VERSION" "$CHANNEL_ID" kind-test-encrypted > "$WORK/channel.json"
-CODE="$(api POST /channels -H 'Content-Type: application/json' --data-binary @"$WORK/channel.json" -o "$WORK/out" -w '%{http_code}')"
-[ "$CODE" = "200" ] || { bad "creating the channel returned HTTP $CODE"; cat "$WORK/out"; }
-CODE="$(api POST "/channels/$CHANNEL_ID/_deploy" -o "$WORK/out" -w '%{http_code}')"
-[ "$CODE" = "204" ] || { bad "deploying the channel returned HTTP $CODE"; cat "$WORK/out"; }
-MSG_ID="$(api POST "/channels/$CHANNEL_ID/messages" -H 'Content-Type: text/plain' -H 'Accept: application/json' \
-  --data-binary "$MARKER" | grep -o '[0-9][0-9]*' | head -1)"
-LOCAL_ID="$(SQL_BL "select local_channel_id from d_channels where channel_id='$CHANNEL_ID'")"
-if [ -z "$MSG_ID" ] || [ -z "$LOCAL_ID" ]; then
-  bad "no message stored (message id '$MSG_ID', local channel id '$LOCAL_ID')"; dump
-else
-  # Proves the content really is encrypted at rest, so readability below depends on the key.
-  ENC="$(SQL_BL "select count(*) from d_mc$LOCAL_ID where message_id=$MSG_ID and is_encrypted")"
-  PLAIN="$(SQL_BL "select count(*) from d_mc$LOCAL_ID where message_id=$MSG_ID and content like '%$MARKER%'")"
-  [ "${ENC:-0}" -gt 0 ] 2>/dev/null && [ "$PLAIN" = "0" ] \
-    && ok "message $MSG_ID is stored encrypted ($ENC content rows, none in plain text)" \
-    || bad "message $MSG_ID is not stored encrypted (encrypted rows: $ENC, plain-text rows: $PLAIN)"
-  [ "$(message_readable)" -ge 1 ] && ok "message $MSG_ID reads back decrypted" \
-    || bad "message $MSG_ID does not read back before any pod replacement"
-fi
+store_encrypted_message kind-test-encrypted
 APPDATA="$(k get deploy bl-bridgelink-bl -o jsonpath='{.spec.template.spec.volumes[?(@.name=="appdata")].persistentVolumeClaim.claimName}')"
 [ "$APPDATA" = "bl-bridgelink-appdata" ] && ok "appdata is on the claim $APPDATA" \
   || bad "appdata is not on the chart's claim (claimName '$APPDATA')"
@@ -399,6 +406,34 @@ if [ -n "$REPLACED" ]; then
 else
   bad "the BridgeLink pod was not replaced"; dump
 fi
+
+# ---- 4b. turning the cluster on beside a running pod --------------------------------------------
+info "4b. turning the cluster on while the one-pod release is running is refused"
+# Helm creates the cluster's StatefulSet before it deletes the old Deployment, so the first cluster
+# pod would start beside the pod still running. The refusal must say to stop that pod first. The
+# same values must render where no pod runs (helm template sees no cluster), so what is refused is
+# the running pod and not some other setting. Nothing starts, so the 27.3.0 image is never pulled.
+CLUSTER_ARGS=(-f "$WORK/common.yaml" ${SETS[@]+"${SETS[@]}"} ${ID_SETS[@]+"${ID_SETS[@]}"}
+  --set bridgelink.cluster.enabled=true --set-string bridgelink.image.tag=27.3.0
+  --set bridgelink.keystore.existingSecret=bl-keystore)
+pod_state() {   # <uid>=<Ready status> of every BridgeLink pod of the release
+  k get pods -l "$BL_SELECTOR" -o jsonpath='{range .items[*]}{.metadata.uid}={.status.conditions[?(@.type=="Ready")].status} {end}'
+}
+h template bl "$CHART" --is-upgrade "${CLUSTER_ARGS[@]}" >/dev/null 2>"$WORK/cluster.err" \
+  && ok "the cluster settings render where no pod is running" \
+  || bad "the cluster settings do not render, so the refusal below proves nothing: $(head -c 400 "$WORK/cluster.err")"
+BEFORE="$(pod_state)"
+if h upgrade bl "$CHART" "${CLUSTER_ARGS[@]}" >/dev/null 2>"$WORK/cluster.err"; then
+  bad "turning the cluster on over a running one-pod release was accepted"
+elif grep -q "bridgelink.replicaCount=0" "$WORK/cluster.err"; then
+  ok "turning the cluster on over a running one-pod release is refused, saying to set bridgelink.replicaCount=0 first"
+else
+  bad "the refusal does not say to set bridgelink.replicaCount=0 first: $(head -c 400 "$WORK/cluster.err")"
+fi
+AFTER="$(pod_state)"
+[[ "$BEFORE" == *"=True "* ]] && [ "$AFTER" = "$BEFORE" ] && [ -z "$(k get statefulset -o name)" ] \
+  && ok "the running pod is untouched and Ready, and no StatefulSet was created" \
+  || bad "after the refused upgrade: pods [$AFTER] (before: [$BEFORE]), StatefulSets [$(k get statefulset -o name)]"
 
 # ---- 5. channel listener on an extra port ------------------------------------------------------
 info "5. a channel listener on an extra port answers through the listener Service"
@@ -533,6 +568,97 @@ esac
 # Free the memory before the next release: kind shares the Docker VM with everything else.
 h uninstall bl --wait --timeout 5m >/dev/null 2>&1
 k delete pvc -l app.kubernetes.io/instance=bl --ignore-not-found >/dev/null 2>&1
+
+# ---- 6b. a keystore made with keytool ----------------------------------------------------------
+info "6b. a new release on a keystore made with keytool, before any server has run"
+# A cluster needs its keystore Secret before the first pod starts, so the README makes one with
+# keytool from the BridgeLink image: a JCEKS keystore holding the data-encryption key (alias
+# encryption) and the TLS certificate (alias mirthconnect). Keep the two in step: this is what tests
+# the documented commands. Persistence is off, so the Secret is the only copy. A key the server did
+# not take from it would be generated again in the second pod, and the message would not read back.
+KT_STOREPASS="kind-Store-1" KT_KEYPASS="kind-Key-1"   # throwaway
+mkdir "$WORK/keytool" && chmod 777 "$WORK/keytool"    # the image's user writes the keystore here
+keytool_run() {   # <keytool args...>
+  docker run --rm -v "$WORK/keytool:/keystore" --entrypoint keytool "innovarhealthcare/bridgelink:$BL_TAG" \
+    "$@" -storetype JCEKS -keystore /keystore/keystore.jks \
+    -storepass "$KT_STOREPASS" -keypass "$KT_KEYPASS" >> "$WORK/keytool.log" 2>&1
+}
+keytool_run -genseckey -alias encryption -keyalg AES -keysize 256 \
+  && keytool_run -genkeypair -alias mirthconnect -keyalg RSA -keysize 2048 -validity 3650 -dname CN=bridgelink \
+  && ok "keytool from the BridgeLink image made the keystore" \
+  || { bad "keytool could not make the keystore"; cat "$WORK/keytool.log"; }
+k create secret generic ks-keystore --from-file=keystore.jks="$WORK/keytool/keystore.jks" \
+  --from-literal=keystore.storepass="$KT_STOREPASS" --from-literal=keystore.keypass="$KT_KEYPASS" >/dev/null
+if h install ks "$CHART" -f "$WORK/common.yaml" ${SETS[@]+"${SETS[@]}"} \
+     --set-string bridgelink.environment.SERVER_ID=3d4e5f6a-7b8c-4d9e-8f0a-2b3c4d5e6f7a \
+     --set bridgelink.persistence.enabled=false --set bridgelink.keystore.existingSecret=ks-keystore \
+     --wait --timeout "$TIMEOUT" >/dev/null; then
+  ok "a new release on the keytool keystore is Ready"
+else
+  bad "a new release on the keytool keystore did not become ready"; dump
+fi
+# From here on the shared helpers work on release ks.
+BL_SELECTOR="app=bl,app.kubernetes.io/instance=ks"
+PG_DEPLOY="ks-bridgelink-postgres"
+CHANNEL_ID="6a1d7b9f-4c8e-4f32-8b5d-7e3f9c2a1b88"
+MARKER="kind-test-keytool-$RANDOM$RANDOM"
+MSG_ID=""
+forward ks
+CODE="$(login)"
+[ "$CODE" = "200" ] || bad "API login to release ks returned HTTP $CODE"
+store_encrypted_message kind-test-keytool
+REPLACED="$(replace_pod)"
+if [ -n "$REPLACED" ]; then
+  forward ks; login >/dev/null
+  [ "$(message_readable)" -ge 1 ] && ok "a second pod reads the message with the keytool keystore ($REPLACED)" \
+    || bad "a second pod cannot read the message ($REPLACED): the server did not use the key keytool made"
+else
+  bad "the BridgeLink pod of release ks was not replaced"; dump
+fi
+kill "$PF_PID" 2>/dev/null; wait "$PF_PID" 2>/dev/null; PF_PID=""
+h uninstall ks --wait --timeout 5m >/dev/null 2>&1
+k delete pvc -l app.kubernetes.io/instance=ks --ignore-not-found >/dev/null 2>&1
+
+# ---- 6c. a new image over running cluster pods --------------------------------------------------
+info "6c. a new BridgeLink image is refused while cluster pods exist, and accepted once they are gone"
+# Two versions must not run on one database. The tags name images that need not exist: a pod that
+# cannot pull its image still counts, so this needs no ready pod, no database and no real keystore.
+CL_SETS=(--set bridgelink.cluster.enabled=true --set bridgelink.keystore.existingSecret=cl-keystore
+  --set bridgelink.replicaCount=2 --set postgres.enabled=false
+  --set-string bridgelink.environment.MP_DATABASE_URL=jdbc:postgresql://nowhere:5432/none
+  --set-string bridgelink.environment.SERVER_ID=5e6f7a8b-9c0d-4e1f-8a2b-4c5d6e7f8a9b)
+cl_pods() { k get pods -l app=bl,app.kubernetes.io/instance=cl -o name; }
+cl_wait() {   # <some|none>; up to 3 minutes for the release to have pods, or none
+  local got
+  for _ in $(seq 1 90); do
+    got="$(cl_pods)" && { [ "$1" = some ] && [ -n "$got" ] || [ "$1$got" = none ]; } && return 0
+    sleep 2
+  done
+  return 1
+}
+if h install cl "$CHART" "${CL_SETS[@]}" --set-string bridgelink.image.tag=27.3.0 >/dev/null; then
+  cl_wait some || bad "the cluster release did not create a pod"
+  if h upgrade cl "$CHART" "${CL_SETS[@]}" --set-string bridgelink.image.tag=27.3.1 >/dev/null 2>"$WORK/cl.err"; then
+    bad "a new image was accepted while a cluster pod exists"
+  elif grep -qF "bridgelink.replicaCount=0" "$WORK/cl.err"; then
+    ok "a new image is refused, saying to set bridgelink.replicaCount=0 first"
+  else
+    bad "the new image was refused, but not as expected: $(head -c 400 "$WORK/cl.err")"
+  fi
+  h upgrade cl "$CHART" "${CL_SETS[@]}" --set-string bridgelink.image.tag=27.3.0 \
+    --set-string bridgelink.podAnnotations.note=changed >/dev/null \
+    && ok "a settings change with the same image is accepted" || bad "a settings change with the same image was refused"
+  h upgrade cl "$CHART" "${CL_SETS[@]}" --set-string bridgelink.image.tag=27.3.0 --set bridgelink.replicaCount=0 >/dev/null
+  if cl_wait none \
+     && h upgrade cl "$CHART" "${CL_SETS[@]}" --set-string bridgelink.image.tag=27.3.1 >/dev/null; then
+    ok "the new image is accepted once every pod is gone"
+  else
+    bad "the new image was not accepted after replicaCount=0"; cl_pods
+  fi
+else
+  bad "a cluster release did not install"
+fi
+h uninstall cl --wait --timeout 5m >/dev/null 2>&1
 
 # ---- 7. restricted namespace, external database -----------------------------------------------
 info "7. restricted Pod Security Standard, with WebAdmin and an external database standing in for RDS"

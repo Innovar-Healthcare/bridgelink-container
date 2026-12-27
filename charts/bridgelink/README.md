@@ -1,6 +1,6 @@
 # bridgelink
 
-![Version: 0.12.4](https://img.shields.io/badge/Version-0.12.4-informational?style=flat-square)
+![Version: 0.13.0](https://img.shields.io/badge/Version-0.13.0-informational?style=flat-square)
 ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square)
 ![AppVersion: 26.9.0](https://img.shields.io/badge/AppVersion-26.9.0-informational?style=flat-square)
 
@@ -41,7 +41,7 @@ SERVER_ID=$(uuidgen | tr '[:upper:]' '[:lower:]')
 echo "$SERVER_ID"
 
 # Install the chart
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.4 \
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.13.0 \
   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID"
 ```
 
@@ -63,7 +63,7 @@ bridgelink:
 ```
 
 ```bash
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.4 -f values.yaml
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.13.0 -f values.yaml
 ```
 
 ### From a checkout
@@ -90,7 +90,7 @@ Load Balancer. With it, the annotations in [Exposing BridgeLink](#exposing-bridg
 internal NLB. Put channel ports on the listener Service ([Channel listener ports](#channel-listener-ports))
 and keep the admin API on `ClusterIP`, as the example does.
 
-BridgeLink runs in one availability zone, so the example turns on cross-zone load balancing. Without
+The example runs one pod, in one availability zone, so it turns on cross-zone load balancing. Without
 it, the NLB's addresses in the other zones have no target, and a sender that resolves one of them
 cannot connect.
 
@@ -182,11 +182,11 @@ volume (EBS snapshots or AWS Backup) **and** the keystore passwords, which live 
 are read from. One is useless without the other. See [Keystore and appdata](#keystore-and-appdata)
 for copying the keystore itself.
 
-### One replica
+### More than one pod
 
-The chart runs one BridgeLink pod, and upgrades stop it before starting the new one. See
-[Replicas and upgrades](#replicas-and-upgrades). For more than one server, see
-[Running several servers](#running-several-servers).
+The example runs one BridgeLink pod, and upgrades stop it before starting the new one. See
+[Replicas and upgrades](#replicas-and-upgrades). For several pods, see
+[Running a cluster](#running-a-cluster).
 
 ### Mirroring images to Amazon ECR
 
@@ -236,7 +236,7 @@ helm uninstall bridgelink
 > release's BridgeLink service:
 >
 > ```bash
-> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.12.4 \
+> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.13.0 \
 >   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID" \
 >   --set webadmin.enabled=true --set webadmin.acceptLicense=true
 > ```
@@ -290,10 +290,11 @@ helm uninstall bridgelink
 ## Architecture
 
 This chart deploys:
-- The BridgeLink server: a Deployment of one pod, and a Service for the admin API (8443, and 8080
+- The BridgeLink server: a Deployment of one pod, or a StatefulSet of several with
+  [`bridgelink.cluster.enabled`](#running-a-cluster), and a Service for the admin API (8443, and 8080
   unless you turn it off)
 - A PersistentVolumeClaim for appdata, which holds the keystore (unless `bridgelink.persistence.enabled`
-  is false)
+  is false, or it is a cluster)
 - A Secret holding the database and keystore passwords (unless you supply your own)
 - Optionally: a listener Service for channel ports, a ServiceAccount, the bundled PostgreSQL (on by
   default, for evaluation), WebAdmin, and a metrics Service with a Prometheus Operator
@@ -304,7 +305,8 @@ It creates no Ingress or RBAC roles. For metrics, see [Metrics](#metrics).
 ### Resource names
 
 Everything the chart creates is named `<fullname>` followed by what it is: `-bl` for the
-BridgeLink Deployment and Service, `-credentials`, `-appdata`, `-listeners`, `-metrics`,
+BridgeLink Deployment (or StatefulSet) and Service, `-bl-pods` for a cluster's second Service,
+`-credentials`, `-appdata`, `-listeners`, `-metrics`,
 `-webadmin`, `-postgres` and `-postgres-config`. The one exception is the ServiceAccount, which
 is `<fullname>` alone unless you set `serviceAccount.name`. This guide writes names that way.
 `<fullname>` is the release name
@@ -321,15 +323,212 @@ in the rule. To list the names in an install, run
 
 ## Replicas and upgrades
 
-This chart runs one BridgeLink pod: `bridgelink.replicaCount` accepts only `0` or `1`. A BridgeLink
-cluster runs several servers that share one server ID and use the Channel Coordinator plugin, so
-each polling channel (File, Database and SFTP readers) runs on one server at a time. Servers can
-also each have their own ID; see [Running several servers](#running-several-servers) for both.
+The chart runs one BridgeLink pod unless you turn on `bridgelink.cluster.enabled`; without it,
+`bridgelink.replicaCount` above `1` is refused. A cluster is upgraded differently from what follows:
+see [Running a cluster](#running-a-cluster).
 
-Both the BridgeLink and the bundled PostgreSQL Deployments use `strategy: Recreate`, so `helm upgrade`
-stops the old pod before starting the new one. Expect a short outage during an upgrade. That is
+With one pod, both the BridgeLink and the bundled PostgreSQL Deployments use `strategy: Recreate`,
+so `helm upgrade` stops the old pod before starting the new one. Expect a short outage during an upgrade. That is
 deliberate: a rolling update would briefly run two engines against the same database, and polling
 channels (File, Database and SFTP readers) could process the same work twice.
+
+## Running a cluster
+
+A cluster is one release with several BridgeLink pods. They share one database and one
+[server ID](#server-id), and work on messages side by side. `bridgelink.cluster.enabled` turns it on:
+BridgeLink then runs as a StatefulSet named `<fullname>-bl` instead of a Deployment, with pods
+`<fullname>-bl-0`, `<fullname>-bl-1` and so on. A second Service, `<fullname>-bl-pods`, gives each pod
+a DNS name of its own. The other Services keep their names and spread connections over every pod.
+
+A cluster needs:
+
+- **BridgeLink 27.3 or later.** The chart refuses an image tag that starts with an older version. It
+  cannot tell the version of a tag such as `latest` or a commit id.
+- **PostgreSQL.** Use an external database. The bundled one is for evaluation, and its limit of 100
+  connections is enough for two pods at most.
+- **A Secret holding the keystore**, so every pod has the same data-encryption key.
+- **The server ID**, the same on every pod.
+
+It does not need the Channel Coordinator plugin, but polling channels do; see
+[Without Channel Coordinator](#without-channel-coordinator).
+
+### Setting one up
+
+1. **Make the keystore Secret.** To turn an existing release into a cluster, use that server's own
+   keystore, or its encrypted messages can no longer be read:
+   [Keystore and appdata](#keystore-and-appdata) shows how to copy it out and create the Secret. For a
+   new cluster you can make one with `keytool` from the BridgeLink image:
+
+   ```bash
+   STOREPASS=$(openssl rand -hex 24) KEYPASS=$(openssl rand -hex 24)
+   mkdir keystore && chmod 777 keystore    # the image's user writes the file
+   bl_keytool() {
+     docker run --rm -v "$PWD/keystore:/keystore" --entrypoint keytool innovarhealthcare/bridgelink:27.3.0 \
+       "$@" -storetype JCEKS -keystore /keystore/keystore.jks -storepass "$STOREPASS" -keypass "$KEYPASS"
+   }
+   # The data-encryption key, then the TLS certificate. BridgeLink looks for these two aliases.
+   bl_keytool -genseckey -alias encryption -keyalg AES -keysize 256
+   bl_keytool -genkeypair -alias mirthconnect -keyalg RSA -keysize 2048 -validity 3650 -dname CN=bridgelink
+   kubectl create secret generic bridgelink-keystore --from-file=keystore.jks=keystore/keystore.jks \
+     --from-literal=keystore.storepass="$STOREPASS" --from-literal=keystore.keypass="$KEYPASS"
+   ```
+
+   Back up the Secret, since nothing else holds the key, then delete the `keystore` folder.
+
+2. **Set the values**, then install:
+
+   ```yaml
+   postgres:
+     enabled: false
+   bridgelink:
+     replicaCount: 2
+     cluster:
+       enabled: true
+     image:
+       tag: 27.3.0
+     keystore:
+       existingSecret: bridgelink-keystore
+     credentials:
+       existingSecret: bridgelink-credentials   # the database password
+       keys:
+         keystoreStorepass: ""   # both from the keystore Secret
+         keystoreKeypass: ""
+     environment:
+       SERVER_ID: "<your server ID>"
+       MP_DATABASE_URL: "jdbc:postgresql://<rds-endpoint>:5432/bridgelinkdb?sslmode=require"
+       MP_DATABASE_USERNAME: bridgelink
+   ```
+
+3. **Turn off internal queues** (source and destination queues) in every channel. A server sends the
+   queued messages stamped with its own ID, so with a shared ID more than one pod would send them.
+
+Pods start one at a time, each after the one before it is ready, so the first can set up the database
+alone.
+
+### What the chart sets
+
+On every pod of a cluster the chart sets:
+
+| Setting | Value | Why |
+|---|---|---|
+| `MP_SERVER_API_SESSIONSTORE` | `true` | Sign-ins are kept in the database, so any pod accepts them |
+| `MP_SERVER_API_SESSIONCACHE` | `none` | No pod keeps an out-of-date copy of a sign-in |
+| `MP_CONFIGURATIONMAP_LOCATION` | `database` | One configuration map for every pod |
+| `MP_EXTENSION_PROPERTIES_PROVIDER` | `database` | One set of plugin settings for every pod |
+| `MP_SERVER_MESSAGERECOVERY_ENABLED` | `false` | See [Message recovery](#message-recovery); you can turn it on |
+
+It also gives each pod 120 seconds to stop, and turns on the startup and readiness probes, which you
+can replace but not remove. `bridgelink.persistence` is not used: each pod gets its keystore from the
+Secret.
+
+The install or upgrade fails, naming the setting, when a value would make a cluster unsafe, for
+example another database type or a different value for one of the first four settings. The chart
+cannot see inside a `mirth.properties` file you mount or download, so keep these settings out of it.
+
+`<fullname>` must be 49 characters or fewer, which the chart checks: Kubernetes adds a suffix to the
+StatefulSet's name in a pod label, and a label holds 63 characters.
+
+### Scaling and restarting
+
+Change `bridgelink.replicaCount` and upgrade. New pods start one at a time.
+
+A changed setting, or `kubectl rollout restart statefulset/<fullname>-bl`, replaces the pods one at a
+time while the others keep working. If a new pod never becomes ready, for example because of a wrong
+setting, the update stops there. Correct the setting and upgrade again, then delete the stuck pod:
+Kubernetes does not replace it by itself.
+
+**Not every listener finishes its messages when a pod stops**, whether you scale down, restart or
+upgrade:
+
+- An MLLP or TCP Listener finishes the messages in hand first, if that takes less than about 110 seconds.
+- **An HTTP Listener does not wait.** Requests in progress are cut off, and their senders get no answer
+  and must send them again. The messages stay unfinished; see [Message recovery](#message-recovery).
+- A Web Service Listener waits one second, then disconnects its senders. BridgeLink may still finish
+  those messages, so one that is sent again can arrive twice.
+
+### Stopping every pod before an upgrade
+
+Two BridgeLink versions must never run on one database, and neither must the old single pod beside a
+cluster. So **stop every pod first** when you change the BridgeLink image or turn the cluster on:
+
+1. Upgrade with `bridgelink.replicaCount=0` and every other setting, the image included, as it is now.
+2. Wait until the pods are gone:
+   `kubectl get pods -l app=bl,app.kubernetes.io/instance=<release>` lists none.
+   A pod that is not ready can hold up the others; delete it with `kubectl delete pod`.
+3. Upgrade again with the new image or `bridgelink.cluster.enabled=true`, and the number of pods you want.
+
+The chart checks this: `helm upgrade` fails and changes nothing while such pods are running. The
+check needs permission to list pods and read StatefulSets in the namespace.
+
+**Nothing checks it in these cases, so do the same steps by hand:**
+
+- Argo CD, or any tool that renders the chart with `helm template`
+- `helm rollback` to another BridgeLink version, or to a release from before the cluster
+- turning the cluster off again. The single pod recovers unfinished messages, so starting it beside
+  the cluster's pods would send theirs twice.
+- `helm uninstall` followed by an install, while the old pods are still stopping
+- changing the image in the same upgrade as `bridgelink.replicaCount=0`, then raising the count before
+  the old pods are gone
+- changing to another version of the Channel Coordinator plugin
+- a new image pushed under the same tag
+
+### Moving a one-pod release to a cluster
+
+1. Move to BridgeLink 27.3 or later as one pod, if you have not. Do not combine this with the steps
+   below.
+2. Set `MP_EXTENSION_PROPERTIES_PROVIDER: database` under `bridgelink.environment` and upgrade while
+   it is still one pod. It restarts once. Check which plugins are turned on: that now comes from the
+   database, and a cluster pod starts without the old pod's files.
+3. Copy the keystore into a Secret, as in [Setting one up](#setting-one-up).
+4. Turn off internal queues, and let the queues empty.
+5. [Stop every pod](#stopping-every-pod-before-an-upgrade), then turn the cluster on.
+
+Keep the server ID. The old `<fullname>-appdata` claim stays in place, unused; keep it until you have
+checked that the cluster reads your encrypted messages.
+
+### Without Channel Coordinator
+
+The Channel Coordinator plugin runs each polling channel on one pod at a time, moves it when that pod
+stops, and carries changes between the pods. It needs BridgeLink 27.3 or later on PostgreSQL, and a
+license. The chart does not check for it. Without it:
+
+- **Every pod reads the same polling source.** A File, Database or SFTP reader running on two pods can
+  process the same file or row twice. Set the channel's initial state to Stopped and start it on one
+  pod, through `kubectl port-forward pod/<pod-name> 8443:8443`. Start it again after that pod restarts.
+- **A deploy, start or stop reaches only the pod that took the request.** The others keep running the
+  channel as it was.
+- **Some other changes reach the other pods only when they next restart.**
+
+With it, the other pods pick up a change within a few seconds. A coordinated channel moves at once
+when its pod stops cleanly, and after about a minute and a half when the pod is killed.
+
+Install it as in [Plugins](#plugins). A plugin claim must be one every pod can mount, on any node:
+`ReadWriteMany` or `ReadOnlyMany`, such as EFS. While message recovery is off, you can add the plugin to
+a running cluster with an ordinary upgrade, pod by pod. Set each coordinated channel's initial state to
+Stopped, so the plugin decides where it runs.
+
+### Message recovery
+
+When a channel starts, BridgeLink normally finishes the messages that its last run left unfinished. In
+a cluster those may be messages another pod is still working on, and they would be sent twice. So
+recovery is off, and **messages a pod left unfinished are not sent**, whether it crashed or
+[stopped with HTTP requests in progress](#scaling-and-restarting). They stay in the message history
+marked incomplete, and the Data Pruner does not remove them. A sender that waits for an
+acknowledgement, as MLLP senders do, sends them again.
+
+With Channel Coordinator on **every** pod, recovery leaves alone a channel that another live pod is
+running, so you can turn it on. Take two upgrades:
+
+1. Add the plugin, and check on every pod that it is loaded and licensed
+   ([Checking a plugin is installed](#checking-a-plugin-is-installed)).
+2. Set `MP_SERVER_MESSAGERECOVERY_ENABLED: "true"` under `bridgelink.environment`, and upgrade again.
+
+- **Older unfinished messages may be sent** once it is on, from any time it was off. Look for them in
+  the message history first.
+- **Turn it off before you remove the plugin.** Without the plugin on every pod, messages are sent
+  twice.
+- To finish the messages a crashed or stopped pod left while other pods run the channel, stop the
+  channel on every server, then start it.
 
 ## Exposing BridgeLink
 
@@ -397,7 +596,7 @@ bridgelink:
 ```
 
 **Adding, changing or removing an extra port restarts BridgeLink**, because the ports are declared on
-the pod. With `strategy: Recreate` that is a short outage, so batch port changes. A port answers only
+the pod. With one pod that is a short outage, so batch port changes. A port answers only
 while a deployed channel listens on it.
 
 ## Server ID
@@ -413,10 +612,8 @@ default: a new install without one fails, and the error prints a freshly generat
   matches.
 - **Reuse it when you replace the same server**: a restore, a migration to another cluster, or a
   reinstall against the same database. Use a new ID only for a new, separate server or cluster.
-- **For an autoscaling cluster, give every server the same server ID**, so servers can be added and
-  removed without assigning new IDs. Turn off internal queuing (source and destination queues) in
-  the channels the cluster runs. A server sends the queued messages stamped with its own ID, so with
-  a shared ID and queuing on, more than one server would send them.
+- **The pods of a [cluster](#running-a-cluster) all run as this one ID**, so pods can be added and
+  removed without assigning new IDs.
 
 To keep the ID out of values, read it from a Secret with `extraEnv`, which replaces the chart's
 variable of the same name:
@@ -435,39 +632,18 @@ as it. See [Upgrading](#upgrading).
 
 ### Running several servers
 
-Several BridgeLink servers can share one database. Give them one shared server ID, or one ID each.
+Several BridgeLink servers can share one database, with one shared server ID or one ID each.
+**A shared ID is what [`bridgelink.cluster.enabled`](#running-a-cluster) runs.** The chart then turns
+message recovery off for you, but not internal queues: turn those off yourself, in every channel. One
+ID each takes one release per server.
 
 | | One shared ID | One ID per server |
 |---|---|---|
-| Adding and removing servers | At any time, with no new IDs. Suits autoscaling. | A fixed set of servers. Each keeps its ID for life. |
+| Adding and removing servers | At any time, with no new IDs | A fixed set of servers. Each keeps its ID for life. |
 | License | One ID on the license | Every server's ID on the license |
-| Message recovery and storage | Message recovery off on every server. From BridgeLink 27.3.0, set `MP_SERVER_MESSAGERECOVERY_ENABLED=false` and keep any storage mode. Before 27.3.0, RAW or METADATA storage on every channel. | On, with any storage mode |
+| Message recovery and storage | Message recovery off on every server, unless Channel Coordinator runs on all of them ([Message recovery](#message-recovery)). Any storage mode. | On, with any storage mode |
 | Internal queues (source and destination) | Off. Use the Work Queue for work that has to wait. | Allowed. Each server sends its own queued messages. |
 | A server stops partway through messages | Those messages are not recovered. A sender that waits for an acknowledgement, as MLLP senders do, sends them again. | They wait until a server with that ID starts again. If none ever does, for example after a scale-in, they stay unprocessed. |
-
-Message recovery has to be off with a shared ID because, whenever a channel starts on a server (a new
-server, a restart or a redeploy), recovery picks up the ID's unfinished messages, including messages
-the other servers are still processing. They are processed twice, and under load the new server does
-not become ready. RAW and METADATA storage turn recovery off, but they keep no transformed or sent
-content.
-
-From BridgeLink 27.3.0, the server setting `server.messagerecovery.enabled` turns recovery off while
-channels keep DEVELOPMENT or PRODUCTION storage. Set it on every pod through `extraEnv`, or as
-`MP_SERVER_MESSAGERECOVERY_ENABLED: "false"` under `bridgelink.environment`:
-
-```yaml
-bridgelink:
-  extraEnv:
-    - name: MP_SERVER_MESSAGERECOVERY_ENABLED
-      value: "false"
-```
-
-Every server must set it: one without it brings the duplicates back whenever one of its channels
-starts. Messages a stopped or crashed pod left unfinished are then not recovered by anyone; they stay
-in message history marked incomplete, and the Data Pruner does not remove them. Internal queues must
-still be off: with the setting false, a channel deployed with a queue on logs a warning. A BridgeLink
-release before 27.3.0 ignores the setting, so keep RAW or METADATA storage until every pod runs
-27.3.0 or later.
 
 Either way:
 
@@ -476,8 +652,8 @@ Either way:
   needs its own hostname. On Kubernetes the pod name already is one.
 - **Undeploy a channel on every server before removing all its messages or deleting it.**
 
-On Kubernetes, one ID per server needs a stable identity for each server, such as one release per
-server. A Deployment's pods are interchangeable and cannot keep separate IDs.
+The chart gives every pod of a release the same ID, so for one ID per server install one release per
+server, each with its own `SERVER_ID` and the same database settings.
 
 ## Database
 
@@ -568,7 +744,8 @@ bridgelink:
 - If the Secret or a key is missing, the pod does not start, and `kubectl describe pod` reports
   `CreateContainerConfigError` naming it.
 - Kubernetes reads a Secret only when a container starts. After changing the Secret, restart
-  BridgeLink: `kubectl rollout restart deployment/<fullname>-bl`. A rotating password, such
+  BridgeLink: `kubectl rollout restart deployment/<fullname>-bl` (`statefulset/<fullname>-bl` for a
+  [cluster](#running-a-cluster)). A rotating password, such
   as an RDS-managed master password, therefore needs a restart after every rotation; a dedicated
   database user with a password you rotate deliberately avoids that.
 - Never change the keystore passwords of a server that has started: they must keep opening its
@@ -624,7 +801,8 @@ bridgelink:
 
 `appdata/keystore.jks` holds the server's **data-encryption key** and its TLS certificate. A channel
 with encryption on stores message content encrypted with that key, so if the keystore is lost, that
-content can no longer be read. Choose one of two ways to keep it:
+content can no longer be read. Choose one of two ways to keep it. A [cluster](#running-a-cluster) always
+uses the second:
 
 - **On a volume** (`bridgelink.persistence.enabled: true`, the default). appdata is a
   PersistentVolumeClaim named `<fullname>-appdata`. On EKS the default storage class gives
@@ -639,9 +817,10 @@ content can no longer be read. Choose one of two ways to keep it:
   off. The passwords replace `MP_KEYSTORE_STOREPASS` and `MP_KEYSTORE_KEYPASS`, unless
   `bridgelink.credentials.existingSecret` supplies them (see
   [Passwords and Secrets](#passwords-and-secrets)); the keystore itself still comes from this Secret.
-  The keystore must be one a BridgeLink server created, taken from its appdata (see below), so that
-  it already holds the data-encryption key. A keystore you built with only a TLS certificate does
-  not: the server adds a new key at every start, and encrypted content does not survive a restart.
+  The keystore must already hold the data-encryption key: take it from a BridgeLink server's appdata
+  (see below), or for a new server make one with `keytool` as in [Setting one up](#setting-one-up). In
+  a keystore with only a TLS certificate, the server adds a new key at every start, and encrypted
+  content does not survive a restart.
   For the same reason, changes the server makes to the keystore, such as a certificate replaced from
   the Administrator, are overwritten at the next start; update the Secret instead.
 
@@ -763,10 +942,12 @@ kubectl delete pod plugin-copy
   BridgeLink pod yet, leave `nodeSelector` out. The keystore copy pod above can use `nodeName`
   because the appdata claim already exists.
 - An EFS storage class with `ReadWriteMany` avoids both limits, and lets you change the zips from
-  any node. Set its `uid` and `gid` to `bridgelink.runAsUser` and `runAsGroup`, because EFS ignores
+  any node. A [cluster](#running-a-cluster) needs one, because its pods can run on different nodes.
+  Set its `uid` and `gid` to `bridgelink.runAsUser` and `runAsGroup`, because EFS ignores
   `fsGroup`.
 - **After changing the zips, restart the pod:**
-  `kubectl rollout restart deployment/<fullname>-bl`. Every container starts from the
+  `kubectl rollout restart deployment/<fullname>-bl` (`statefulset/<fullname>-bl` for a
+  [cluster](#running-a-cluster)). Every container starts from the
   image, so files from a removed or older zip do not stay behind.
 
 ### Checking a plugin is installed
@@ -821,7 +1002,8 @@ bridgelink:
   `bridgelink.metrics.tokenRequired: false` and leave `token.existingSecret` empty; turning metrics
   on with neither fails the install with a message.
 - **A changed token needs a restart**, because a variable read from a Secret is set only when the
-  container starts: `kubectl rollout restart deployment/<fullname>-bl`.
+  container starts: `kubectl rollout restart deployment/<fullname>-bl`, or `statefulset/<fullname>-bl` for a
+  [cluster](#running-a-cluster).
 - **Set the port with `bridgelink.metrics.port`** (default 9140). It is the container port and the
   Service port. Setting `MP_PROMETHEUS_METRICS_PORT` in `bridgelink.extraEnv` fails the install,
   because the Service would then point at a port the plugin is not listening on. The block sets
@@ -832,7 +1014,9 @@ bridgelink:
   [Environment Variables](#environment-variables).
 - **A cluster without the Prometheus Operator must leave `serviceMonitor.enabled` off.** The chart
   does not check for it, so the install fails with Kubernetes' own error about the unknown
-  ServiceMonitor type. Point your own scrape configuration at the metrics Service instead.
+  ServiceMonitor type. Point your own scrape configuration at the metrics Service instead. In a
+  [cluster](#running-a-cluster), scrape each pod, not the Service's address, which reaches a different
+  pod each time: with `kubernetes_sd_configs`, use `role: endpoints` and keep this Service's.
 - Turning metrics on or off changes the pod, so BridgeLink restarts on that upgrade.
 
 ### Dashboard and alert rules
@@ -961,8 +1145,9 @@ evaluation only; in a restricted namespace, use an external database.
   value after installing, the database still has the original password, and BridgeLink is now refused.
   Set the database password to match your values (the local socket needs no password):
   `kubectl exec $(kubectl get pod -l app=postgres,app.kubernetes.io/instance=<release> -o name) -- psql -U <username> -d <database> -c "ALTER USER <username> PASSWORD '<password>'"`
-- **`bridgelink.replicaCount` must be the integer `0` or `1`.** Higher values, and quoted strings such
-  as `"1"`, are rejected by the schema.
+- **`bridgelink.replicaCount` must be an integer, and more than `1` needs
+  `bridgelink.cluster.enabled`** (chart 0.13.0; before that, no higher value was accepted). Quoted
+  strings such as `"1"` are rejected by the schema.
 - **Upgrades use `strategy: Recreate`**, so expect a short outage while the old pod stops and the new
   one starts. If this upgrade fails with `spec.strategy.rollingUpdate: Forbidden: may not be specified
   when strategy type is 'Recreate'`, your tool applied it server-side: Helm 4 for a release it
@@ -991,19 +1176,20 @@ not apply.
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | bridgelink.affinity | object | `{}` | Pod affinity for BridgeLink |
+| bridgelink.cluster.enabled | bool | `false` | Run BridgeLink as a cluster: `replicaCount` pods that share one database and one server ID, as a StatefulSet. Needs BridgeLink 27.3 or later, PostgreSQL and `keystore.existingSecret`. The chart sets what every pod must share, and refuses settings that are unsafe with several pods. Read the README's "Running a cluster" section before turning it on for a running release. |
 | bridgelink.containerSecurityContext | object | `{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}` | Security context for the BridgeLink container and the keystore init container. The defaults meet the "restricted" Pod Security Standard. `readOnlyRootFilesystem` cannot be enabled: the image writes its configuration under /opt/bridgelink at startup. |
 | bridgelink.credentials.existingSecret | string | `""` | Name of a Secret of your own holding the database password and the keystore passwords, for example one created by External Secrets from AWS Secrets Manager. When set, those passwords are read from it and the chart stores none of them; the bundled PostgreSQL, if enabled, reads the database password from it too. It takes precedence over `keystore.existingSecret` for the keystore passwords; an `extraEnv` entry of the same name takes precedence over both. |
 | bridgelink.credentials.keys.databasePassword | string | `"database.password"` | Key holding the database password (`MP_DATABASE_PASSWORD`). Not read for Derby. |
 | bridgelink.credentials.keys.keystoreKeypass | string | `"keystore.keypass"` | Key holding the keystore key password (`MP_KEYSTORE_KEYPASS`) |
 | bridgelink.credentials.keys.keystoreStorepass | string | `"keystore.storepass"` | Key holding the keystore store password (`MP_KEYSTORE_STOREPASS`) |
-| bridgelink.environment.MP_CONFIGURATIONMAP_LOCATION | string | `"database"` | Configuration map location |
-| bridgelink.environment.MP_DATABASE | string | `"postgres"` | Database type (postgres, mysql, oracle, sqlserver) |
+| bridgelink.environment.MP_CONFIGURATIONMAP_LOCATION | string | `"database"` | Configuration map location. A cluster needs `database`. |
+| bridgelink.environment.MP_DATABASE | string | `"postgres"` | Database type (postgres, mysql, oracle, sqlserver). A cluster needs `postgres`. |
 | bridgelink.environment.MP_DATABASE_PASSWORD | string | `""` | Database password. Leave empty to use `postgres.credentials.password` with the bundled PostgreSQL. Stored in the chart's Secret, not the pod spec; ignored when `credentials.existingSecret` supplies it. |
 | bridgelink.environment.MP_DATABASE_URL | string | `""` | JDBC URL of the database, passed through unchanged, so any scheme, port and parameters work (for Amazon RDS, e.g. `jdbc:postgresql://<endpoint>:5432/bridgelinkdb?sslmode=require`). A value containing `{{` is rendered as a Helm template, as are the username and password below. Leave empty to use the bundled PostgreSQL. Required when `postgres.enabled` is false. For the embedded Derby database instead, set `MP_DATABASE: derby` and `postgres.enabled: false` and leave this empty. |
 | bridgelink.environment.MP_DATABASE_USERNAME | string | `""` | Database username. Leave empty to use `postgres.credentials.username` with the bundled PostgreSQL. |
 | bridgelink.environment.MP_KEYSTORE_KEYPASS | string | `"bridgelinkKeystore"` | Keystore key password. Stored in the chart's Secret, not the pod spec. Never change it after the first start: the server could no longer open its keystore. |
 | bridgelink.environment.MP_KEYSTORE_STOREPASS | string | `"bridgelinkKeypass"` | Keystore store password. Stored in the chart's Secret, not the pod spec. Never change it after the first start. |
-| bridgelink.environment.SERVER_ID | string | `""` | Server ID, a UUID. Required on a new install: the install fails without it and prints a freshly generated one to use. Record it: BridgeLink licenses are issued against it. Keep it for the life of the server or cluster, since queued messages are recovered only under the ID that stored them. An autoscaling cluster shares one ID. An upgrade that leaves it empty keeps `7d760af2-680a-4a19-b9a2-c4685df61ebc`, the ID every install shared before chart 0.9.0. See the README's "Server ID" section. |
+| bridgelink.environment.SERVER_ID | string | `""` | Server ID, a UUID. Required on a new install: the install fails without it and prints a freshly generated one to use. Record it: BridgeLink licenses are issued against it. Keep it for the life of the server or cluster, since queued messages are recovered only under the ID that stored them. Every pod of a cluster shares it. An upgrade that leaves it empty keeps `7d760af2-680a-4a19-b9a2-c4685df61ebc`, the ID every install shared before chart 0.9.0. See the README's "Server ID" section. |
 | bridgelink.extraEnv | list | `[]` | Extra environment variables for the BridgeLink container, as Kubernetes EnvVar entries, so `valueFrom` works. An entry here replaces any variable of the same name the chart sets, including `environment`, the database settings and the passwords. For passwords, `credentials.existingSecret` is usually simpler. |
 | bridgelink.extraPorts | list | `[]` | Extra ports for channel listeners (MLLP, HTTP, TCP), declared on the BridgeLink container and added to the BridgeLink Service, or to the listener Service when `listenerService.enabled`. Each entry: `name` (lowercase, at most 15 characters), `containerPort` (the port the channel listens on), and optionally `port` (the Service port, default `containerPort`) and `protocol` (default TCP). Adding, changing or removing an entry changes the pod, so BridgeLink restarts on upgrade. |
 | bridgelink.extraVolumeMounts | list | `[]` | Extra volume mounts for the BridgeLink container. Plugin zips are installed from `/opt/bridgelink/custom-extensions` |
@@ -1015,7 +1201,7 @@ not apply.
 | bridgelink.image.pullPolicy | string | `"IfNotPresent"` | Image pull policy |
 | bridgelink.image.repository | string | `"innovarhealthcare/bridgelink"` | BridgeLink container image repository |
 | bridgelink.image.tag | string | `"26.9.0"` | BridgeLink container image tag. Defaults to the Rocky image. For the hardened (DHI) image set `tag: 26.9.0-dhi` and `runAsUser: 65532` / `runAsGroup: 65532` (see below). A JDK qualifier selects another Java build of the same release, such as `27.3.0-jdk25` or `27.3.0-dhi-jdk25` for Java 25 (27.3 and later); the UID follows the image family as above. |
-| bridgelink.keystore.existingSecret | string | `""` | Name of a Secret holding a keystore and its passwords, under the keys `keystore.jks`, `keystore.storepass` and `keystore.keypass`. When set, the keystore is copied into appdata at every start (the Secret wins over what is on the volume) and the passwords replace `MP_KEYSTORE_STOREPASS` and `MP_KEYSTORE_KEYPASS`, unless `credentials.existingSecret` supplies them. Works with or without `persistence`. The keystore must come from a BridgeLink server's appdata, so it already holds the data-encryption key: one with only a TLS certificate gets a new key at every start. See the README. |
+| bridgelink.keystore.existingSecret | string | `""` | Name of a Secret holding a keystore and its passwords, under the keys `keystore.jks`, `keystore.storepass` and `keystore.keypass`. When set, the keystore is copied into appdata at every start (the Secret wins over what is on the volume) and the passwords replace `MP_KEYSTORE_STOREPASS` and `MP_KEYSTORE_KEYPASS`, unless `credentials.existingSecret` supplies them. Works with or without `persistence`. Required with `cluster.enabled`. The keystore must already hold the data-encryption key, so take it from a BridgeLink server's appdata or make it as the README's "Running a cluster" section shows: one with only a TLS certificate gets a new key at every start. |
 | bridgelink.listenerService.annotations | object | `{}` | Annotations for the listener Service (see `service.annotations`) |
 | bridgelink.listenerService.enabled | bool | `false` | Create the `<fullname>-listeners` Service and move `extraPorts` onto it, off the BridgeLink Service. Requires at least one `extraPorts` entry. |
 | bridgelink.listenerService.loadBalancerClass | string | `""` | Load balancer class for the listener Service. Used only when `type` is LoadBalancer. |
@@ -1041,8 +1227,8 @@ not apply.
 | bridgelink.podAnnotations | object | `{}` | Extra annotations for the BridgeLink pod |
 | bridgelink.podLabels | object | `{}` | Extra labels for the BridgeLink pod. The chart's selector labels (`app`, `app.kubernetes.io/name`, `app.kubernetes.io/instance`) cannot be changed and are ignored here. |
 | bridgelink.podSecurityContext | object | `{"fsGroupChangePolicy":"OnRootMismatch","runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}}` | Pod security context. `runAsUser`, `runAsGroup` and `fsGroup` default to the two values above and can be overridden here. The defaults meet the Kubernetes "restricted" Pod Security Standard; set one of the keys below to `null` to remove it. |
-| bridgelink.readinessProbe | string | `nil` | Readiness probe. Disabled by default for the same reason as startupProbe; see above. Note that until you enable it, a pod is considered Ready as soon as its container is running, which means Service traffic can reach BridgeLink while the engine is still deploying channels. |
-| bridgelink.replicaCount | int | `1` | Number of BridgeLink pods: 0 or 1. This chart runs one pod; a BridgeLink cluster runs several servers that share one server ID and use the Channel Coordinator plugin (see the README's "Server ID" section). Upgrades stop the old pod before starting the new one (`strategy: Recreate`). |
+| bridgelink.readinessProbe | string | `nil` | Readiness probe. On in a cluster; otherwise disabled by default for the same reason as startupProbe; see above. Note that until you enable it, a pod is considered Ready as soon as its container is running, which means Service traffic can reach BridgeLink while the engine is still deploying channels. |
+| bridgelink.replicaCount | int | `1` | Number of BridgeLink pods. More than 1 needs `cluster.enabled`; without it, an upgrade stops the old pod before starting the new one (`strategy: Recreate`). 0 stops BridgeLink. |
 | bridgelink.resources.limits.cpu | string | `"2000m"` | CPU limit for BridgeLink pods |
 | bridgelink.resources.limits.memory | string | `"2Gi"` | Memory limit for BridgeLink pods |
 | bridgelink.resources.requests.cpu | string | `"500m"` | CPU request for BridgeLink pods |
@@ -1055,7 +1241,7 @@ not apply.
 | bridgelink.service.ports.http | int | `8080` | Service port for plain HTTP. `null` leaves HTTP off the Service; the container keeps listening on 8080. |
 | bridgelink.service.ports.https | int | `8443` | Service port for HTTPS (the API and the web interface) |
 | bridgelink.service.type | string | `"ClusterIP"` | Service type for BridgeLink: ClusterIP, NodePort or LoadBalancer. ClusterIP keeps the admin API inside the cluster. A plain LoadBalancer on EKS without the AWS Load Balancer Controller is an internet-facing Classic ELB; see the README's "Exposing BridgeLink" section for an internal NLB. |
-| bridgelink.startupProbe | string | `nil` | Startup probe. Disabled by default because it needs an image carrying the probe binary — see the block above for the values to paste in once it does. |
+| bridgelink.startupProbe | string | `nil` | Startup probe. On in a cluster; otherwise disabled by default because it needs an image carrying the probe binary — see the block above for the values to paste in once it does. |
 | bridgelink.tolerations | list | `[]` | Pod tolerations for BridgeLink |
 | fullnameOverride | string | `""` | Provide a name to substitute for the full names of resources |
 | imagePullSecrets | list | `[]` | Image pull secrets for every pod the chart creates (BridgeLink, WebAdmin, PostgreSQL), as a list of `{name: <secret>}`, e.g. for a private registry mirror. |
@@ -1134,7 +1320,7 @@ The image reads:
 
 BridgeLink's maximum heap is `bridgelink.heapPercentage` (default 75) percent of
 `bridgelink.resources.limits.memory`: 1536 MB with the default 2Gi limit. The rest of the limit is
-for the JVM's own memory and, if you turn on the exec probes, their short-lived JVMs (about 50-80 MB
+for the JVM's own memory and, if the exec probes are on, their short-lived JVMs (about 50-80 MB
 each). Raise the limit and the heap follows. The heap is larger than the default memory request
 (1Gi), so on a busy node set `bridgelink.resources.requests.memory` close to the limit; otherwise the
 scheduler can place the pod where its memory is not there to use.

@@ -86,9 +86,9 @@ jobs:
       - name: helm template (defaults)
         run: helm template bl charts/bridgelink $SID > /tmp/rendered.yaml
 
-      - name: With the metrics block off, the chart renders what the base branch renders
-        # Every existing release upgrades onto this chart, so with the new block off nothing it
-        # renders may change. The chart version and the BridgeLink release are left out (the chart
+      - name: A one-pod release renders what the base branch renders
+        # Every existing release upgrades onto this chart, so nothing it renders with one
+        # pod may change. The chart version and the BridgeLink release are left out (the chart
         # and version labels, and the image tag, pinned on both sides), so a routine version bump
         # passes. A pull request that changes the default render on purpose fails here, and the
         # diff it prints is what its reviewer weighs.
@@ -99,8 +99,16 @@ jobs:
           set -euo pipefail
           git worktree add --detach /tmp/base "$BASE" >/dev/null 2>&1
           printf 'bridgelink:\n  extraPorts:\n    - {name: mllp-adt, containerPort: 6661}\n    - {name: syslog, containerPort: 5514, port: 514, protocol: UDP}\n' > /tmp/off-ports.yaml
+          cat > /tmp/off-secret.yaml <<'EOF'
+          bridgelink:
+            keystore: {existingSecret: ks}
+            metrics: {enabled: true, token: {existingSecret: m}}
+            startupProbe: {exec: {command: ["true"]}, timeoutSeconds: 5}
+            readinessProbe: {exec: {command: ["true"]}, timeoutSeconds: 5}
+          EOF
           VERSIONED='helm.sh/chart:|app.kubernetes.io/version:'
-          for extra in "" "-f /tmp/off-ports.yaml --set webadmin.enabled=true --set webadmin.acceptLicense=true"; do
+          for extra in "" "-f /tmp/off-ports.yaml --set webadmin.enabled=true --set webadmin.acceptLicense=true" \
+                       "-f /tmp/off-secret.yaml"; do
             # shellcheck disable=SC2086  # extra is a list of flags
             helm template bl /tmp/base/charts/bridgelink $SID --set bridgelink.image.tag=same $extra \
               | grep -vE "$VERSIONED" > /tmp/off-base.yaml
@@ -108,10 +116,10 @@ jobs:
             helm template bl charts/bridgelink $SID --set bridgelink.image.tag=same $extra \
               | grep -vE "$VERSIONED" > /tmp/off-head.yaml
             diff -u /tmp/off-base.yaml /tmp/off-head.yaml \
-              || { echo "::error::with the metrics block off, the render differs from $BASE (${extra:-defaults})"; exit 1; }
+              || { echo "::error::the one-pod render differs from $BASE (${extra:-defaults})"; exit 1; }
           done
           git worktree remove --force /tmp/base
-          echo "with the metrics block off, the chart renders what $BASE renders"
+          echo "with one pod, the chart renders what $BASE renders"
 
       - name: The metrics block puts the metrics port on a Service of its own
         run: |
@@ -334,14 +342,126 @@ jobs:
                   f'*{suffix} strategy must set rollingUpdate: null explicitly, got {strategy}'
           print('both Deployments use Recreate')
           PY
-          # More than one active node needs the Channel Coordinator plugin and a server ID per pod.
           if helm template bl charts/bridgelink $SID --set bridgelink.replicaCount=2 > /tmp/replicas.txt 2>&1; then
-            echo "::error::bridgelink.replicaCount=2 rendered; the schema must cap it at 1"; exit 1
+            echo "::error::bridgelink.replicaCount=2 rendered; it needs bridgelink.cluster.enabled"; exit 1
           fi
           grep -q "replicaCount" /tmp/replicas.txt \
             || { echo "::error::the failure does not name replicaCount"; cat /tmp/replicas.txt; exit 1; }
           helm template bl charts/bridgelink $SID --set bridgelink.replicaCount=0 > /dev/null
-          echo "replicaCount is capped at 1 and 0 is still allowed"
+          echo "replicaCount above 1 needs the cluster switch, and 0 is allowed"
+
+      - name: A cluster renders what every pod must share, and unsafe settings are refused
+        # One switch turns the release into a cluster on one database and one server ID. A setting that
+        # differs between pods loses sign-ins or messages, so the chart sets the shared ones itself and
+        # refuses a value that would undo them. Channel Coordinator is optional: nothing here asks for it.
+        run: |
+          set -euo pipefail
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+          R=bridgelink.replicaCount=2 TAG=bridgelink.image.tag=27.3.0 KS=bridgelink.keystore.existingSecret=ks
+          C=(--set bridgelink.cluster.enabled=true --set "$R" --set-string "$TAG" --set "$KS")
+          env_() { printf '%s' "--set-string=bridgelink.environment.$1"; }
+          extra() { printf '%s' "--set-json=bridgelink.extraEnv=[$1]"; }
+          T() { out="$1"; shift; helm template bl charts/bridgelink $SID "$@" > "/tmp/c-$out.yaml"; }
+          T two "${C[@]}"
+          T metrics "${C[@]}" --set bridgelink.metrics.enabled=true --set bridgelink.metrics.token.existingSecret=m \
+            --set bridgelink.metrics.serviceMonitor.enabled=true
+          T on "${C[@]}" "$(env_ MP_SERVER_MESSAGERECOVERY_ENABLED=true)"
+          T on-extra "${C[@]}" "$(extra '{"name":"MP_SERVER_MESSAGERECOVERY_ENABLED","value":"true"}')"
+          T probe "${C[@]}" --set-json 'bridgelink.readinessProbe={"tcpSocket":{"port":8443}}'
+          python3 - <<'PY'
+          import os, yaml
+          def load(name):
+              docs = [d for d in yaml.safe_load_all(open(f'/tmp/{name}.yaml')) if d]
+              return docs, {(d['kind'], d['metadata']['name']): d for d in docs}
+          def env(sts):
+              e = sts['spec']['template']['spec']['containers'][0]['env']
+              names = [x['name'] for x in e]
+              assert len(names) == len(set(names)), f'duplicate env names: {names}'
+              return {x['name']: x.get('value') for x in e}
+          STS, SVC, BL = 'StatefulSet', 'Service', 'bl-bridgelink-bl'
+          RECOVERY = 'MP_SERVER_MESSAGERECOVERY_ENABLED'
+
+          docs, by = load('c-two')
+          assert (STS, BL) in by and ('Deployment', BL) not in by, f'want a StatefulSet and no Deployment {BL}: {sorted(by)}'
+          s = by[STS, BL]['spec']
+          assert s['replicas'] == 2 and s['podManagementPolicy'] == 'OrderedReady', s
+          assert s['updateStrategy']['type'] == 'RollingUpdate' and s['serviceName'] == f'{BL}-pods', s
+          labels, pod = s['template']['metadata']['labels'], s['template']['spec']
+          picks = lambda svc, l=labels: svc['spec']['selector'].items() <= l.items()
+          head = by[SVC, f'{BL}-pods']
+          assert head['spec']['clusterIP'] == 'None' and [p['port'] for p in head['spec']['ports']] == [8443], head['spec']
+          assert picks(head) and picks(by[SVC, BL]), 'both Services must select the cluster pods'
+          assert ('PersistentVolumeClaim', 'bl-bridgelink-appdata') not in by, 'a cluster renders the one-pod appdata claim'
+          vols = {v['name']: v for v in pod['volumes']}
+          assert 'emptyDir' in vols['appdata'], vols['appdata']
+          assert vols['keystore']['secret']['secretName'] == 'ks' and len(pod['initContainers']) == 1, 'keystore not from the Secret'
+          assert pod['terminationGracePeriodSeconds'] == 120, pod.get('terminationGracePeriodSeconds')
+          c = pod['containers'][0]
+          for p in ('startupProbe', 'readinessProbe'):
+              assert 'BridgeLinkHealthcheck' in c[p]['exec']['command'] and c[p]['timeoutSeconds'] >= 5, f'{p}: {c.get(p)}'
+          e = env(by[STS, BL])
+          want = {'SERVER_ID': os.environ['SID'].rsplit('=', 1)[1], RECOVERY: 'false', 'MP_SERVER_API_SESSIONSTORE': 'true',
+                  'MP_SERVER_API_SESSIONCACHE': 'none', 'MP_CONFIGURATIONMAP_LOCATION': 'database',
+                  'MP_EXTENSION_PROPERTIES_PROVIDER': 'database'}
+          got = {k: e.get(k) for k in want}
+          assert got == want, f'cluster settings: {got}'
+          assert 'oordinator' not in yaml.safe_dump_all(docs), 'the render asks for Channel Coordinator, which is optional'
+          for name in ('c-on', 'c-on-extra'):
+              assert env(load(name)[1][STS, BL]).get(RECOVERY) == 'true', f'{name}: recovery was not turned on'
+          c = load('c-probe')[1][STS, BL]['spec']['template']['spec']['containers'][0]
+          assert 'tcpSocket' in c['readinessProbe'] and 'exec' not in c['readinessProbe'], 'your own probe must replace the default'
+
+          docs, by = load('c-metrics')
+          sel = next(d for d in docs if d['kind'] == 'ServiceMonitor')['spec']['selector']['matchLabels']
+          hit = [n for (k, n), d in by.items() if k == SVC and sel.items() <= d['metadata']['labels'].items()]
+          assert hit == ['bl-bridgelink-metrics'], f'the ServiceMonitor must select the metrics Service only: {hit}'
+          assert picks(by[SVC, hit[0]], by[STS, BL]['spec']['template']['metadata']['labels']), 'metrics Service misses the pods'
+
+          docs, by = load('rendered')
+          one = yaml.safe_dump_all(docs)
+          assert not [k for k in by if k[0] == STS or k[1].endswith('-pods')], 'one pod renders cluster objects'
+          assert RECOVERY not in one and 'SESSIONSTORE' not in one, 'one pod renders cluster settings'
+          print('a cluster renders one StatefulSet with shared settings; one pod renders none of it')
+          PY
+          refused() {   # <text the message must contain> <helm args...>
+            want="$1"; shift
+            if helm template bl charts/bridgelink "$@" > /tmp/c-refused.txt 2>&1; then
+              echo "::error::rendered, but must be refused naming $want: $*"; exit 1
+            fi
+            # A schema failure lists every bad key, so it could name the setting by accident.
+            if ! grep -qF -- "$want" /tmp/c-refused.txt || grep -q "meet the specifications of the schema" /tmp/c-refused.txt; then
+              echo "::error::the failure for $* does not name $want"; cat /tmp/c-refused.txt; exit 1
+            fi
+          }
+          no() { want="$1"; shift; refused "$want" $SID "${C[@]}" "$@"; }
+          refused bridgelink.cluster.enabled $SID --set "$R"
+          refused bridgelink.replicaCount $SID --set "$R"
+          no bridgelink.keystore.existingSecret --set bridgelink.keystore.existingSecret=
+          no MP_DATABASE --set postgres.enabled=false "$(env_ MP_DATABASE=derby)"
+          no MP_DATABASE "$(env_ MP_DATABASE=mysql)"
+          no MP_DATABASE "$(extra '{"name":"MP_DATABASE","valueFrom":{"secretKeyRef":{"name":"d","key":"t"}}}')"
+          no MP_DATABASE_URL "$(env_ MP_DATABASE_URL=jdbc:mysql://db:3306/bl)"
+          no MP_DATABASE_URL "$(extra '{"name":"MP_DATABASE_URL","value":"jdbc:mysql://db:3306/bl"}')"
+          refused SERVER_ID "${C[@]}" "$(extra '{"name":"SERVER_ID","valueFrom":{"fieldRef":{"fieldPath":"metadata.uid"}}}')"
+          for kv in SERVER_API_SESSIONSTORE=false SERVER_API_SESSIONCACHE=default CONFIGURATIONMAP_LOCATION=file \
+                    EXTENSION_PROPERTIES_PROVIDER=file SERVER_MESSAGERECOVERY_ENABLED=flase; do
+            no "MP_${kv%%=*}" "$(env_ "MP_$kv")"
+            no "MP_${kv%%=*}" "$(extra "{\"name\":\"MP_${kv%%=*}\",\"value\":\"${kv#*=}\"}")"
+          done
+          no fullnameOverride --set fullnameOverride=a-name-of-fifty-characters-which-is-one-over-limit
+          for tag in 26.9.0 26.9.0-dhi v26.12.1 27.2.9 ""; do no bridgelink.image.tag --set-string "bridgelink.image.tag=$tag"; done
+          echo "settings unsafe for a cluster are refused, each naming what to change"
+          allowed() { helm template bl charts/bridgelink "$@" > /dev/null || { echo "::error::must render: $*"; exit 1; }; }
+          allowed "${C[@]}" "$(extra '{"name":"SERVER_ID","valueFrom":{"secretKeyRef":{"name":"i","key":"id"}}}')"
+          allowed $SID "${C[@]}" --set postgres.enabled=false \
+            "$(extra '{"name":"MP_DATABASE_URL","valueFrom":{"secretKeyRef":{"name":"d","key":"url"}}}')"
+          for tag in 27.3.0-dhi-jdk25 v27.3.1 28.0 2741e0c nightly; do allowed $SID "${C[@]}" --set-string "bridgelink.image.tag=$tag"; done
+          allowed $SID "${C[@]}" --set fullnameOverride=a-name-of-49-characters-which-is-just-at-the-edge
+          allowed $SID "${C[@]}" --set bridgelink.replicaCount=0
+          if helm template bl charts/bridgelink $SID "${C[@]}" --set bridgelink.cluster.enabeld=true > /dev/null 2>&1; then
+            echo "::error::the schema accepted a misspelt key under bridgelink.cluster"; exit 1
+          fi
+          echo "a Secret server ID, a Secret URL, tags that are not a version and 0 pods are allowed"
 
       - name: A new install needs a server ID, and an upgrade keeps the old default
         run: |
@@ -761,18 +881,21 @@ jobs:
           set -euo pipefail
           # Namespaces on EKS commonly enforce "restricted" (or a Kyverno/OPA equivalent), which
           # rejects a pod over any one of these fields. Checked for every pod shape the chart has:
-          # default, keystore from a Secret (adds the init container), DHI UID, and WebAdmin. The
+          # default, keystore from a Secret (adds the init container), DHI UID, a cluster, and WebAdmin. The
           # bundled Postgres is excluded: the official image starts as root, and it is documented as
           # evaluation-only. charts/test/kind-test.sh proves real admission on a cluster.
           WA="--set webadmin.enabled=true --set webadmin.acceptLicense=true"
           helm template bl charts/bridgelink $SID $WA > /tmp/psa-default.yaml
           helm template bl charts/bridgelink $SID $WA --set bridgelink.keystore.existingSecret=ks \
             --set bridgelink.runAsUser=65532 --set bridgelink.runAsGroup=65532 > /tmp/psa-secret.yaml
+          helm template bl charts/bridgelink $SID $WA --set bridgelink.keystore.existingSecret=ks \
+            --set bridgelink.cluster.enabled=true --set bridgelink.replicaCount=2 \
+            --set-string bridgelink.image.tag=27.3.0 > /tmp/psa-cluster.yaml
           python3 - <<'PY'
           import yaml
-          for path in ('/tmp/psa-default.yaml', '/tmp/psa-secret.yaml'):
+          for path in ('/tmp/psa-default.yaml', '/tmp/psa-secret.yaml', '/tmp/psa-cluster.yaml'):
               docs = [d for d in yaml.safe_load_all(open(path)) if d]
-              deps = [d for d in docs if d['kind'] == 'Deployment' and not d['metadata']['name'].endswith('-postgres')]
+              deps = [d for d in docs if d['kind'] in ('Deployment', 'StatefulSet') and not d['metadata']['name'].endswith('-postgres')]
               assert len(deps) == 2, f'{path}: expected BridgeLink and WebAdmin, got {[d["metadata"]["name"] for d in deps]}'
               for d in deps:
                   name, spec = d['metadata']['name'], d['spec']['template']['spec']
@@ -795,7 +918,7 @@ jobs:
                       image = c['image']
                       assert ':' in image.rsplit('/', 1)[-1] and not image.endswith(':latest'), \
                           f'{where}: image {image} is not pinned to a tag'
-              print(f'{path}: {len(deps)} Deployments meet restricted')
+              print(f'{path}: {len(deps)} workloads meet restricted')
           PY
 
       - name: appdata keeps the keystore across pod replacements

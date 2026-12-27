@@ -4,9 +4,10 @@
 # `helm show readme` prints, and readers copy its resource names into kubectl commands, so a name
 # that does not exist fails for them with "not found". This checks that:
 #   - every resource name the README gives, written as <fullname>-<part> or
-#     <release>-bridgelink-<part>, names a resource `helm template` renders, both for a release
-#     named bridgelink (the name the README's own install commands use) and for one named acme;
-#   - every svc/, deployment/ and deploy/ reference in the README uses the <fullname> placeholder,
+#     <release>-bridgelink-<part>, names a resource `helm template` renders, as one pod or as a
+#     cluster, both for a release named bridgelink (the name the README's own install commands use)
+#     and for one named acme;
+#   - every svc/, deployment/, deploy/, statefulset/ and sts/ reference in the README uses the <fullname> placeholder,
 #     so a name that is right for one release name only cannot come back;
 #   - the README in the packaged chart links the EKS example values file with a full URL, since a
 #     relative link leads nowhere outside GitHub;
@@ -77,19 +78,30 @@ python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
 # ---- what the chart renders -------------------------------------------------------------------
 # Every optional resource on: the metrics Service, the listener Service (which needs one extra
 # port), WebAdmin, and the bundled PostgreSQL, which is on by default.
+OPTIONAL=(--set bridgelink.metrics.enabled=true --set bridgelink.metrics.tokenRequired=false
+  --set bridgelink.listenerService.enabled=true
+  --set-json 'bridgelink.extraPorts=[{"name":"mllp-adt","containerPort":6661}]'
+  --set webadmin.enabled=true --set webadmin.acceptLicense=true)
+# A cluster needs a 27.3 image and a keystore Secret. Nothing is pulled or read here.
+CLUSTER=(--set bridgelink.cluster.enabled=true --set bridgelink.replicaCount=2
+  --set-string bridgelink.image.tag=27.3.0 --set bridgelink.keystore.existingSecret=bridgelink-keystore)
 info "Rendering the chart for: $RELEASES"
 rendered_ok=1
 for rel in $RELEASES; do
-  if helm template "$rel" "$CHART" "${SID_ARGS[@]}" \
-      --set bridgelink.metrics.enabled=true --set bridgelink.metrics.tokenRequired=false \
-      --set bridgelink.listenerService.enabled=true \
-      --set-json 'bridgelink.extraPorts=[{"name":"mllp-adt","containerPort":6661}]' \
-      --set webadmin.enabled=true --set webadmin.acceptLicense=true \
+  if helm template "$rel" "$CHART" "${SID_ARGS[@]}" "${OPTIONAL[@]}" \
       > "$WORK/render-$rel.yaml" 2> "$WORK/render-$rel.err"; then
     ok "helm template renders release $rel with every optional resource on"
   else
     bad "helm template fails for release $rel: $(cat "$WORK/render-$rel.err")"
     rendered_ok=0
+  fi
+  # On its own, so a cluster that does not render leaves the one-pod checks below running.
+  if helm template "$rel" "$CHART" "${SID_ARGS[@]}" "${OPTIONAL[@]}" "${CLUSTER[@]}" \
+      > "$WORK/cluster-$rel.yaml" 2> "$WORK/cluster-$rel.err"; then
+    ok "helm template renders release $rel as a cluster of two"
+  else
+    bad "helm template fails for release $rel as a cluster: $(cat "$WORK/cluster-$rel.err")"
+    rm -f "$WORK/cluster-$rel.yaml"
   fi
 done
 
@@ -98,7 +110,7 @@ info "Resource names in the README"
 if present "$README" && [ "$rendered_ok" -eq 1 ]; then
   # shellcheck disable=SC2086  # RELEASES is a list of names
   py_check "$README" "$WORK" $RELEASES <<'PY'
-import re, sys, yaml
+import os, re, sys, yaml
 
 readme, work, *releases = sys.argv[1:]
 text = open(readme, encoding="utf-8").read()
@@ -125,7 +137,7 @@ REMOVED = {("Upgrading", "vmoptions"), ("Upgrading", "config")}
 
 # The README names these parts today. A check that found none of them would be reading nothing.
 parts = {p for _, _, _, p in refs}
-want = {"bl", "credentials", "appdata", "listeners", "metrics"}
+want = {"bl", "bl-pods", "credentials", "appdata", "listeners", "metrics"}
 if want <= parts:
     print(f"PASS: the README names {len(refs)} resources, covering {', '.join(sorted(want))}")
 else:
@@ -133,9 +145,16 @@ else:
 
 for rel in releases:
     names = set()
-    for d in yaml.safe_load_all(open(f"{work}/render-{rel}.yaml", encoding="utf-8")):
-        if d and d.get("metadata", {}).get("name"):
-            names.add(d["metadata"]["name"])
+    for render in (f"{work}/render-{rel}.yaml", f"{work}/cluster-{rel}.yaml"):
+        if not os.path.exists(render):
+            continue  # the cluster did not render, which has already failed above
+        for d in yaml.safe_load_all(open(render, encoding="utf-8")):
+            if not (d and d.get("metadata", {}).get("name")):
+                continue
+            name = d["metadata"]["name"]
+            names.add(name)
+            if d["kind"] == "StatefulSet":  # its pods have fixed names the README may give
+                names.update(f"{name}-{i}" for i in range(d["spec"]["replicas"]))
     fullname = rel if "bridgelink" in rel else f"{rel}-bridgelink"
     wrong = []
     for n, sec, form, part in refs:
@@ -153,13 +172,13 @@ for rel in releases:
 # kubectl references must use the placeholder, so they are right for any release name.
 fixed = []
 for n, l in enumerate(lines, 1):
-    for m in re.finditer(r"\b(svc|deployment|deploy)/(\S+)", l):
+    for m in re.finditer(r"\b(svc|deployment|deploy|statefulset|sts)/(\S+)", l):
         if not m.group(2).startswith("<fullname>-"):
             fixed.append(f"L{n} {m.group(0).rstrip('`.,;:)')}")
 if fixed:
-    print("FAIL: svc/, deployment/ and deploy/ references not written as <fullname>-<part>: " + "; ".join(fixed))
+    print("FAIL: svc/, deployment/, deploy/, statefulset/ and sts/ references not written as <fullname>-<part>: " + "; ".join(fixed))
 else:
-    print("PASS: every svc/, deployment/ and deploy/ reference uses <fullname>")
+    print("PASS: every svc/, deployment/, deploy/, statefulset/ and sts/ reference uses <fullname>")
 PY
 fi
 

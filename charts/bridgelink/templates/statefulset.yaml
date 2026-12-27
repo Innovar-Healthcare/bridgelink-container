@@ -1,0 +1,22 @@
+{{- if include "bridgelink.cluster.enabled" . }}
+{{- include "bridgelink.cluster.guardUpgrade" . }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "bridgelink.fullname" . }}-bl
+  labels:
+    {{- include "bridgelink.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.bridgelink.replicaCount }}
+  serviceName: {{ include "bridgelink.fullname" . }}-bl-pods
+  # One pod at a time, each Ready before the next: the first pod creates or upgrades the database,
+  # which two servers must not do at once.
+  podManagementPolicy: OrderedReady
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      {{- include "bridgelink.selectorLabels" . | nindent 6 }}
+  template:
+    {{- include "bridgelink.podTemplate" . | nindent 4 }}
+{{- end }}

@@ -1,4 +1,5 @@
-{{- if and .Values.bridgelink.persistence.enabled (not .Values.bridgelink.persistence.existingClaim) }}
+{{- /* A cluster needs none: its keystore comes from a Secret. */}}
+{{- if and (not (include "bridgelink.cluster.enabled" .)) .Values.bridgelink.persistence.enabled (not .Values.bridgelink.persistence.existingClaim) }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

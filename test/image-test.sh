@@ -997,6 +997,58 @@ docker logs bl-boot 2>&1 | grep -qi 'shutting down' \
   || echo "  NOTE: server shutdown log line absent (known logger-teardown race; graceful shutdown is" \
           "asserted above on exit code and backend-appropriate evidence, not on this line)"
 
+# ---- 7b. A slow shutdown is allowed to finish (hardened image) --------------------------------
+# On the hardened image PID 1 is the Java bootstrap, which waits for the server and kills it if it
+# takes too long. That limit must stay out of the way of a longer grace period from Docker or
+# Kubernetes, or a server still finishing its messages is cut off early. The Rocky image needs no
+# check: its entrypoint execs the server, so nothing sits between it and the stop signal.
+#
+# A stub stands in for the server: it takes 35 seconds to stop and then prints a line, so the line is
+# in the log only if nothing killed it first. -t 60 leaves Docker itself well out of the way.
+if [ "$CHECK_NO_SHELL" = "1" ]; then
+  info "7b. A server that needs 35 seconds to stop is not killed early"
+  mkdir -p "$WORK/slowstop/src" "$WORK/slowstop/classes"
+  cat > "$WORK/slowstop/src/SlowStop.java" <<'JAVA'
+public class SlowStop {
+    public static void main(String[] args) throws Exception {
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            System.out.println("slow-stop stub: stopping");
+            try {
+                Thread.sleep(35_000);
+            } catch (InterruptedException e) {
+                return;
+            }
+            System.out.println("slow-stop stub: finished stopping");
+        }));
+        System.out.println("slow-stop stub: running");
+        Thread.sleep(Long.MAX_VALUE);
+    }
+}
+JAVA
+  if command -v javac >/dev/null && command -v jar >/dev/null \
+     && javac --release 17 -d "$WORK/slowstop/classes" "$WORK/slowstop/src/SlowStop.java" >"$WORK/slowstop.log" 2>&1 \
+     && jar --create --file "$WORK/slowstop/stub.jar" --main-class SlowStop -C "$WORK/slowstop/classes" . >>"$WORK/slowstop.log" 2>&1; then
+    run bl-slowstop -v "$WORK/slowstop/stub.jar:/opt/bridgelink/mirth-server-launcher.jar:ro"
+    if wait_for_log bl-slowstop 'slow-stop stub: running' 60; then
+      SHUT_T0="$(date +%s)"
+      docker stop -t 60 bl-slowstop >/dev/null 2>&1
+      SHUT_ELAPSED=$(( $(date +%s) - SHUT_T0 ))
+      if ! docker logs bl-slowstop 2>&1 | grep -q 'slow-stop stub: stopping'; then
+        bad "the stop signal never reached the stub, so this proves nothing"; docker logs bl-slowstop 2>&1 | tail -20
+      elif docker logs bl-slowstop 2>&1 | grep -q 'slow-stop stub: finished stopping'; then
+        ok "a server that needs 35s to stop finished stopping (container gone after ${SHUT_ELAPSED}s of a 60s grace period)"
+      else
+        bad "the server was killed before it finished stopping (container gone after ${SHUT_ELAPSED}s of a 60s grace period)"
+      fi
+    else
+      bad "the stub never started in place of the server"; docker logs bl-slowstop 2>&1 | tail -20
+    fi
+  else
+    echo "  SKIP: no host JDK to build the stub, so a slow shutdown was not checked"
+    cat "$WORK/slowstop.log" 2>/dev/null
+  fi
+fi
+
 # ---- 8. appdata persistence across a recreated container --------------------------------------
 # Backend-independent: the assertions compare files in the appdata VOLUME (server.id, the generated
 # keystore) and the web server's answer, not database rows. In postgres mode the container also
