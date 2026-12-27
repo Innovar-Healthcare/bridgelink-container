@@ -327,8 +327,8 @@ The chart runs one BridgeLink pod unless you turn on `bridgelink.cluster.enabled
 `bridgelink.replicaCount` above `1` is refused. A cluster is upgraded differently from what follows:
 see [Running a cluster](#running-a-cluster).
 
-With one pod, both the BridgeLink and the bundled PostgreSQL Deployments use `strategy: Recreate`, so `helm upgrade`
-stops the old pod before starting the new one. Expect a short outage during an upgrade. That is
+With one pod, both the BridgeLink and the bundled PostgreSQL Deployments use `strategy: Recreate`,
+so `helm upgrade` stops the old pod before starting the new one. Expect a short outage during an upgrade. That is
 deliberate: a rolling update would briefly run two engines against the same database, and polling
 channels (File, Database and SFTP readers) could process the same work twice.
 
@@ -580,7 +580,7 @@ bridgelink:
 ```
 
 **Adding, changing or removing an extra port restarts BridgeLink**, because the ports are declared on
-the pod. With `strategy: Recreate` that is a short outage, so batch port changes. A port answers only
+the pod. With one pod that is a short outage, so batch port changes. A port answers only
 while a deployed channel listens on it.
 
 ## Server ID
