@@ -440,10 +440,11 @@ Kubernetes does not replace it by itself.
 **Not every listener finishes its messages when a pod stops**, whether you scale down, restart or
 upgrade:
 
-- An MLLP or TCP Listener finishes the messages in hand first, within the pod's 120 seconds.
+- An MLLP or TCP Listener finishes the messages in hand first, if that takes less than about 110 seconds.
 - **An HTTP Listener does not wait.** Requests in progress are cut off, and their senders get no answer
   and must send them again. The messages stay unfinished; see [Message recovery](#message-recovery).
-- A Web Service Listener waits one second, then disconnects its senders.
+- A Web Service Listener waits one second, then disconnects its senders. BridgeLink may still finish
+  those messages, so one that is sent again can arrive twice.
 
 ### Stopping every pod before an upgrade
 
