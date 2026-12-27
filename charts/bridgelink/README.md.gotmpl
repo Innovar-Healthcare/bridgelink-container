@@ -373,7 +373,18 @@ It does not need the Channel Coordinator plugin, but polling channels do; see
 
    Back up the Secret, since nothing else holds the key, then delete the `keystore` folder.
 
-2. **Set the values**, then install:
+2. **Make the database password Secret**, holding only that password. The database and its user must
+   already exist:
+
+   ```bash
+   kubectl create secret generic bridgelink-credentials --from-file=database.password=<file holding it>
+   ```
+
+   The file must have no trailing newline. Do not add keystore passwords here: they come from the
+   keystore Secret. [A Secret of your own](#a-secret-of-your-own) shows other ways to make it.
+
+3. **Set the values**, then [install](#installing-the-chart) with them. [Server ID](#server-id)
+   says what to put for the ID:
 
    ```yaml
    postgres:
@@ -397,7 +408,7 @@ It does not need the Channel Coordinator plugin, but polling channels do; see
        MP_DATABASE_USERNAME: bridgelink
    ```
 
-3. **Turn off internal queues** (source and destination queues) in every channel. A server sends the
+4. **Turn off internal queues** (source and destination queues) in every channel. A server sends the
    queued messages stamped with its own ID, so with a shared ID more than one pod would send them.
 
 Pods start one at a time, each after the one before it is ready, so the first can set up the database
@@ -1012,10 +1023,40 @@ bridgelink:
   [Environment Variables](#environment-variables).
 - **A cluster without the Prometheus Operator must leave `serviceMonitor.enabled` off.** The chart
   does not check for it, so the install fails with Kubernetes' own error about the unknown
-  ServiceMonitor type. Point your own scrape configuration at the metrics Service instead. In a
-  [cluster](#running-a-cluster), scrape each pod, not the Service's address, which reaches a different
-  pod each time: with `kubernetes_sd_configs`, use `role: endpoints` and keep this Service's.
+  ServiceMonitor type. Point your own scrape configuration at the metrics Service instead, as
+  [Without the Prometheus Operator](#without-the-prometheus-operator) shows.
 - Turning metrics on or off changes the pod, so BridgeLink restarts on that upgrade.
+
+### Without the Prometheus Operator
+
+Add a job like this one to your Prometheus configuration. It scrapes each pod rather than the
+Service's address, which in a [cluster](#running-a-cluster) reaches a different pod each time.
+
+```text
+scrape_configs:
+  - job_name: <fullname>-metrics
+    authorization:
+      credentials_file: <file holding the scrape token>
+    kubernetes_sd_configs:
+      - role: endpoints
+        namespaces:
+          names: ["<namespace>"]
+    relabel_configs:
+      # Only this Service, and only its port named metrics.
+      - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+        regex: <fullname>-metrics;metrics
+        action: keep
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+```
+
+- **Keep the port condition.** Prometheus also finds every other port the pod declares, and a scrape
+  of an HTTP Listener's port is a message to that channel.
+- The token is the one in the metrics Secret, mounted where Prometheus can read it. Leave
+  `authorization` out when `tokenRequired` is `false`.
+- Keep the job name, or edit the selector of `BridgeLinkTargetDown` in the sample rules to match.
+- With `role: endpointslice`, which replaces `endpoints` on newer Kubernetes, the port label is
+  `__meta_kubernetes_endpointslice_port_name`.
 
 ### Dashboard and alert rules
 
@@ -1032,9 +1073,10 @@ nothing. Both need the Prometheus Metrics plugin, and the chart does not install
   pool, a server that is not OK, and a server Prometheus cannot scrape. Add the file to
   Prometheus's `rule_files`, or, with the Prometheus Operator, put its `groups` under the `spec` of
   a PrometheusRule resource. Every threshold, window and `for` in it is an example value, listed
-  at the top of the file; edit them for your traffic. The stopped-channel rule leaves out channels
-  that Channel Coordinator keeps stopped on purpose, and its comment gives the alert to add for a
-  coordinated channel that no server leads.
+  at the top of the file; edit them for your traffic. The stopped-channel rule keeps firing when
+  pods are replaced, and names a server only when the channel counts as stopped on that one alone.
+  It leaves out channels that Channel Coordinator keeps stopped on purpose, and its comment gives the
+  alert to add for a coordinated channel that no server leads.
 
 Both are built against
 [metrics-sample.txt](https://github.com/Innovar-Healthcare/bridgelink-container/blob/main/charts/bridgelink/examples/metrics-sample.txt),
