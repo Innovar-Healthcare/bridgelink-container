@@ -622,8 +622,9 @@ as it. See [Upgrading](#upgrading).
 ### Running several servers
 
 Several BridgeLink servers can share one database, with one shared server ID or one ID each.
-**A shared ID is what [`bridgelink.cluster.enabled`](#running-a-cluster) runs**, and the chart then
-makes the settings below for you. One ID each takes one release per server.
+**A shared ID is what [`bridgelink.cluster.enabled`](#running-a-cluster) runs.** The chart then turns
+message recovery off for you, but not internal queues: turn those off yourself, in every channel. One
+ID each takes one release per server.
 
 | | One shared ID | One ID per server |
 |---|---|---|

@@ -148,10 +148,10 @@ NOTE — you have enabled the exec probes. Check your image carries the probe bi
   probe exhausts its failureThreshold, and the kubelet restarts the container in a loop.
 
   This release is using image:
-    {{ .Values.bridgelink.image.repository }}:{{ .Values.bridgelink.image.tag | default .Chart.AppVersion }}
+    {{ include "bridgelink.image" . }}
 
   Confirm with:
-    docker image inspect {{ .Values.bridgelink.image.repository }}:{{ .Values.bridgelink.image.tag | default .Chart.AppVersion }} --format '{{ "{{" }}.Config.Healthcheck{{ "}}" }}'
+    docker image inspect {{ include "bridgelink.image" . }} --format '{{ "{{" }}.Config.Healthcheck{{ "}}" }}'
 
   A non-empty Healthcheck means the probe is present. If it is empty, unset these two probes:
     --set bridgelink.startupProbe=null --set bridgelink.readinessProbe=null
