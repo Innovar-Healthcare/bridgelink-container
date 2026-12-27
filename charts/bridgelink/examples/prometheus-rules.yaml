@@ -21,8 +21,8 @@
 # Without the parentheses the join binds to the expression's last number and fails to load. The
 # plugin sends names only while its names setting is on; with it off, that join drops the alert.
 # BridgeLinkChannelStopped can name no server, so for it use this join, which leaves `instance` out
-# and takes one name where servers report different ones:
-#   (<expression>) * on (namespace, job, channel_id) group_left (channel_name) topk by (namespace, job, channel_id) (1, max by (namespace, job, channel_id, channel_name) (bridgelink_channel_info))
+# takes one name where servers report different ones, and keeps the name through a pod's replacement:
+#   (<expression>) * on (namespace, job, channel_id) group_left (channel_name) topk by (namespace, job, channel_id) (1, max by (namespace, job, channel_id, channel_name) (last_over_time(bridgelink_channel_info[5m])))  # example value
 groups:
   - name: bridgelink
     rules:
@@ -41,12 +41,15 @@ groups:
       #     longer gap with no readings it resolves, and waits its `for` again.
       #   - The channel is stopped on one server while others run it. This is tracked by address,
       #     so the alert names that server, and ends when its pod is replaced.
+      # When a channel stopped on one server stops on the rest, the alert naming that server
+      # resolves at once and the one naming no server follows after `for`.
       #
       # Channel Coordinator keeps a polling channel stopped on every server but its leader, and
       # stops it on the old leader at every failover and drain. Both parts leave that out through
       # bridgelink_coordinator_channel_leader, which is 1 on the leader and 0 on the others. The
       # rule still fires where a server reports 1 and is not running the channel, a channel paused
-      # through the Coordinator included.
+      # through the Coordinator included. While no server reports 1, as during a failover or while
+      # that pod is replaced, such an alert resolves, and waits its `for` again.
       #
       # A drained server stops reporting that metric, so the rule looks back one day for it. Keep
       # all four [1d] windows the same: with a shorter one on the leader metric, a drained server
