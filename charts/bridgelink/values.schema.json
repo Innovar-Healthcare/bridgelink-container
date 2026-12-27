@@ -111,10 +111,25 @@
             "type": "string"
           }
         },
+        "cluster": {
+          "additionalProperties": false,
+          "description": "Run BridgeLink as a cluster of pods that share one database and one server ID",
+          "properties": {
+            "enabled": {
+              "default": false,
+              "description": "Run replicaCount pods as a StatefulSet, with the settings a cluster needs",
+              "required": [],
+              "title": "enabled",
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "title": "cluster",
+          "type": "object"
+        },
         "replicaCount": {
           "default": "1",
-          "description": "Number of BridgeLink pods to run: 0 or 1. This chart runs one pod; a BridgeLink cluster runs several servers that share one server ID and use the Channel Coordinator plugin",
-          "maximum": 1,
+          "description": "Number of BridgeLink pods to run. More than 1 needs cluster.enabled",
           "minimum": 0,
           "required": [],
           "title": "replicaCount",

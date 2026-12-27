@@ -1,0 +1,19 @@
+{{- if include "bridgelink.cluster.enabled" . }}
+{{- /* The StatefulSet's serviceName: gives each pod a DNS name of its own. It must not carry the
+metrics Service's component label, or the ServiceMonitor would scrape every pod twice. */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "bridgelink.fullname" . }}-bl-pods
+  labels:
+    {{- include "bridgelink.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  ports:
+    - port: 8443
+      targetPort: https
+      protocol: TCP
+      name: https
+  selector:
+    {{- include "bridgelink.selectorLabels" . | nindent 4 }}
+{{- end }}

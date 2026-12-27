@@ -4,6 +4,7 @@ both include it, so the two cannot drift apart.
 */}}
 {{- define "bridgelink.podTemplate" -}}
 {{- $creds := include "bridgelink.credentials" . | fromJson -}}
+{{- $cluster := include "bridgelink.cluster.enabled" . -}}
 metadata:
   labels:
     {{- include "bridgelink.selectorLabels" . | nindent 4 }}
@@ -29,6 +30,10 @@ spec:
   {{- /* Only when asked for, so a release that sets neither keeps an unchanged pod template. */}}
   {{- if or .Values.serviceAccount.create .Values.serviceAccount.name }}
   serviceAccountName: {{ include "bridgelink.serviceAccountName" . }}
+  {{- end }}
+  {{- if $cluster }}
+  # Time to finish the messages in hand: with message recovery off, one cut short is not sent again.
+  terminationGracePeriodSeconds: 120
   {{- end }}
   {{- with .Values.imagePullSecrets }}
   imagePullSecrets:
@@ -67,7 +72,7 @@ spec:
   {{- end }}
   containers:
     - name: {{ .Chart.Name }}
-      image: "{{ .Values.bridgelink.image.repository }}:{{ .Values.bridgelink.image.tag | default .Chart.AppVersion }}"
+      image: "{{ include "bridgelink.image" . }}"
       imagePullPolicy: {{ .Values.bridgelink.image.pullPolicy }}
       {{- with .Values.bridgelink.containerSecurityContext }}
       securityContext:
@@ -159,6 +164,18 @@ spec:
         {{- end }}
         {{- end }}
         {{- end }}
+        {{- /* What every pod of a cluster must share, and message recovery off unless asked for.
+        bridgelink.cluster.validate has already refused an unsafe value of the user's. */}}
+        {{- if $cluster }}
+        {{- $set := include "bridgelink.cluster.sharedEnv" . | fromJson }}
+        {{- $recovery := "MP_SERVER_MESSAGERECOVERY_ENABLED" }}
+        {{- $_ := set $set $recovery (include "bridgelink.envString" (get $env $recovery) | default "false") }}
+        {{- range $key, $value := $set }}
+        {{- if not (has $key $extra) }}
+        {{- $_ := set $env $key $value }}
+        {{- end }}
+        {{- end }}
+        {{- end }}
         {{- /* Keys resolved above are skipped here to avoid duplicates. */}}
         {{- range $key, $value := $env }}
         {{- if not (has $key $skip) }}
@@ -174,6 +191,9 @@ spec:
       {{- if .Values.bridgelink.startupProbe }}
       startupProbe:
         {{- toYaml .Values.bridgelink.startupProbe | nindent 8 }}
+      {{- else if $cluster }}
+      startupProbe:
+        {{- include "bridgelink.cluster.defaultProbe" (dict "periodSeconds" 10 "failureThreshold" 30) | nindent 8 }}
       {{- end }}
       {{- if .Values.bridgelink.livenessProbe }}
       livenessProbe:
@@ -182,12 +202,20 @@ spec:
       {{- if .Values.bridgelink.readinessProbe }}
       readinessProbe:
         {{- toYaml .Values.bridgelink.readinessProbe | nindent 8 }}
+      {{- else if $cluster }}
+      readinessProbe:
+        {{- include "bridgelink.cluster.defaultProbe" (dict "periodSeconds" 15 "failureThreshold" 3) | nindent 8 }}
       {{- end }}
   volumes:
+    {{- if $cluster }}
+    # Each pod has an appdata of its own, and nothing in it is lost with the pod: keystore.jks is
+    # copied in from the Secret at every start.
+    {{- else }}
     # appdata holds keystore.jks, which carries the data-encryption key. On an emptyDir it is lost,
     # and with it every encrypted message, whenever the pod is replaced.
+    {{- end }}
     - name: appdata
-      {{- if .Values.bridgelink.persistence.enabled }}
+      {{- if and .Values.bridgelink.persistence.enabled (not $cluster) }}
       persistentVolumeClaim:
         claimName: {{ .Values.bridgelink.persistence.existingClaim | default (printf "%s-appdata" (include "bridgelink.fullname" .)) }}
       {{- else }}
