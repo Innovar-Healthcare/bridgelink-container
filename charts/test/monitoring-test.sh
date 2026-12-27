@@ -16,6 +16,8 @@
 #   - every metric the dashboard and rules name is in the sample, which `promtool check metrics`
 #     accepts, and the sample carries only placeholder ids and names;
 #   - the chart README's Metrics section links all three files with absolute links;
+#   - its scrape configuration for a Prometheus without the Operator loads in Prometheus, and keeps
+#     only the metrics Service's metrics port, so no scrape reaches a channel's listener port;
 #   - no file here carries an internal tracker key.
 #
 # Lives under charts/ rather than test/ on purpose: build-images.yml runs the full multi-arch image
@@ -437,6 +439,74 @@ if rel:
 else:
     print("PASS: no relative examples link in the Metrics section")
 PY
+
+  info "The README's scrape configuration"
+  # promtool runs as the container's own user, so the folder and file it reads are open to it.
+  mkdir "$WORK/scrape"
+  py_check "$README_TMPL" "$WORK/scrape/prometheus.yml" <<'PY'
+import re, sys, textwrap, yaml
+
+text = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"^## Metrics\n(.*?)^## Pod Security", text, re.S | re.M)
+section = m.group(1) if m else ""
+# A text block, not a yaml one: CI renders every yaml block in the README as chart values.
+blocks = [textwrap.dedent(b) for b in re.findall(r"^ *```text\n(.*?)^ *```", section, re.S | re.M)]
+blocks = [b for b in blocks if "scrape_configs:" in b]
+if len(blocks) != 1:
+    print(f"FAIL: the Metrics section has {len(blocks)} text blocks with scrape_configs, expected 1")
+    sys.exit(0)
+
+# Fill the placeholders in as a reader would. Any other one is the path of the token file.
+config = blocks[0].replace("<fullname>", "bl-bridgelink").replace("<namespace>", "bridgelink")
+config = re.sub(r"<[^<>\n]+>", "/etc/prometheus/bridgelink-token", config)
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    f.write(config)
+try:
+    jobs = (yaml.safe_load(config) or {}).get("scrape_configs") or []
+except yaml.YAMLError as e:
+    print(f"FAIL: the README's scrape configuration is not valid YAML: {e}")
+    sys.exit(0)
+
+# What Prometheus finds with the endpoints role: a target for each port of each Service, and one for
+# every other port its pods declare. Those extra ones carry the Service's name but no endpoint port
+# name; a label a target lacks reads as empty.
+SERVICE, PORT = "__meta_kubernetes_service_name", "__meta_kubernetes_endpoint_port_name"
+CONTAINER = "__meta_kubernetes_pod_container_port_name"
+METRICS = "the metrics Service's metrics port"
+targets = {
+    METRICS: {SERVICE: "bl-bridgelink-metrics", PORT: "metrics", CONTAINER: "metrics"},
+    "an HTTP Listener's port on the same pod": {SERVICE: "bl-bridgelink-metrics", CONTAINER: "http-adt"},
+    "the pod's 8443 port": {SERVICE: "bl-bridgelink-metrics", CONTAINER: "https"},
+    "the BridgeLink Service's port": {SERVICE: "bl-bridgelink-bl", PORT: "https", CONTAINER: "https"},
+    "another Service's port named metrics": {SERVICE: "node-exporter", PORT: "metrics", CONTAINER: "metrics"},
+}
+
+def scraped(job, labels):
+    for r in job.get("relabel_configs") or []:
+        action = r.get("action", "replace")
+        if action not in ("keep", "drop"):
+            continue
+        value = r.get("separator", ";").join(labels.get(l, "") for l in r.get("source_labels") or [])
+        # Prometheus anchors the expression at both ends.
+        if bool(re.fullmatch(str(r.get("regex", "(.*)")), value)) != (action == "keep"):
+            return False
+    return True
+
+got = [name for name, labels in targets.items() if any(scraped(j, labels) for j in jobs)]
+if got == [METRICS]:
+    print("PASS: the README's scrape configuration keeps only the metrics Service's metrics port")
+else:
+    print(f"FAIL: the README's scrape configuration scrapes: {'; '.join(got) or 'nothing'}. Expected only {METRICS}")
+PY
+  if [ -f "$WORK/scrape/prometheus.yml" ]; then
+    chmod a+rx "$WORK" "$WORK/scrape" && chmod a+r "$WORK/scrape/prometheus.yml"
+    if out="$(docker run --rm -v "$WORK/scrape:/c:ro" --entrypoint promtool "$PROMTOOL_IMAGE" \
+        check config --syntax-only /c/prometheus.yml 2>&1)"; then
+      ok "promtool check config accepts the README's scrape configuration"
+    else
+      bad "promtool check config rejects the README's scrape configuration: $out"
+    fi
+  fi
 fi
 
 # ---- no tracker keys ---------------------------------------------------------------------------
