@@ -1,6 +1,6 @@
 {{/*
-What only a cluster needs (bridgelink.cluster.enabled): the settings every pod must share, and
-the settings refused because they would break it.
+What only a cluster needs (bridgelink.cluster.enabled): the settings every pod must share, the
+settings refused because they would break it, and the check that stops an unsafe upgrade.
 */}}
 
 {{/*
@@ -108,4 +108,47 @@ start one at a time only if a pod is not Ready before its server is, so a cluste
 {{- define "bridgelink.cluster.defaultProbe" -}}
 {{- $command := list "java" "-XX:TieredStopAtLevel=1" "-XX:+UseSerialGC" "-XX:-UsePerfData" "-Xmx32m" "-cp" "/opt/bridgelink/bootstrap" "BridgeLinkHealthcheck" -}}
 {{- toYaml (merge (dict "exec" (dict "command" $command) "timeoutSeconds" 5) .) -}}
+{{- end }}
+
+{{/*
+Fails an upgrade that would run two engines of different versions, or the old single pod beside the
+cluster, on one database. A StatefulSet replaces pods one by one, so with a new image both versions
+would run at once, and turning the cluster on starts it while the Deployment's pod still runs.
+
+lookup finds nothing where there is no cluster to ask (helm template, Argo CD), so nothing is
+checked there; the README says to do the same steps by hand. The new image is compared with the
+StatefulSet's and not with the pods', which an admission webhook may have rewritten.
+*/}}
+{{- define "bridgelink.cluster.guardUpgrade" -}}
+{{- if gt (int .Values.bridgelink.replicaCount) 0 -}}
+{{- $selector := include "bridgelink.selectorLabels" . | fromYaml -}}
+{{- $running := list -}}
+{{- $single := false -}}
+{{- range (lookup "v1" "Pod" .Release.Namespace "").items -}}
+{{- $labels := .metadata.labels | default dict -}}
+{{- $ours := not (has (dig "status" "phase" "" .) (list "Succeeded" "Failed")) -}}
+{{- range $key, $value := $selector -}}
+{{- if ne (get $labels $key) $value -}}{{- $ours = false -}}{{- end -}}
+{{- end -}}
+{{- if $ours -}}
+{{- $running = append $running .metadata.name -}}
+{{- range .metadata.ownerReferences -}}
+{{- if eq .kind "ReplicaSet" -}}{{- $single = true -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $how := printf "First upgrade with bridgelink.replicaCount=0 and every other setting as it is now, wait until these pods are gone, then run this upgrade again: %s. See \"Running a cluster\" in the chart README." (join ", " $running) -}}
+{{- if $single -}}
+{{- fail (printf "the release's single BridgeLink pod is still running, and it must not run beside the cluster on one database. %s" $how) -}}
+{{- end -}}
+{{- if $running -}}
+{{- $new := include "bridgelink.image" . -}}
+{{- $live := lookup "apps/v1" "StatefulSet" .Release.Namespace (printf "%s-bl" (include "bridgelink.fullname" .)) -}}
+{{- range dig "spec" "template" "spec" "containers" list $live -}}
+{{- if and (eq .name $.Chart.Name) (ne .image $new) -}}
+{{- fail (printf "this upgrade changes the BridgeLink image from %s to %s while pods are running, and two versions must not run on one database. %s" .image $new $how) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end }}
