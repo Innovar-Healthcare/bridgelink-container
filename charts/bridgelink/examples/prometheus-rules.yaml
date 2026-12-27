@@ -1,8 +1,9 @@
 # Example values: every threshold, window and `for` below is a starting point, not a
 # recommendation. Each one carries "# example value"; edit them to suit each site's traffic.
 #
-#   BridgeLinkChannelStopped    not started for 5m, after being started at some point in the last 1d;
-#                               leaves out a server Channel Coordinator keeps the channel stopped on
+#   BridgeLinkChannelStopped    not started on any server, or on one of several, for 5m, after being
+#                               started at some point in the last 1d; leaves out channels and servers
+#                               that Channel Coordinator keeps stopped on purpose
 #   BridgeLinkQueueGrowing      queue above 100 messages and higher than 15m ago, for 10m
 #   BridgeLinkChannelErrorRate  errored above 5% of received over 15m, with at least 20 received, for 5m
 #   BridgeLinkDatabasePoolFull  90% of the pool's connections in use, or any thread waiting, for 5m
@@ -19,26 +20,38 @@
 #   (<expression>) * on (instance, job, channel_id) group_left (channel_name) max by (instance, job, channel_id, channel_name) (bridgelink_channel_info)
 # Without the parentheses the join binds to the expression's last number and fails to load. The
 # plugin sends names only while its names setting is on; with it off, that join drops the alert.
+# BridgeLinkChannelStopped can name no server, so for it use this join, which leaves `instance` out
+# and takes one name where servers report different ones:
+#   (<expression>) * on (namespace, job, channel_id) group_left (channel_name) topk by (namespace, job, channel_id) (1, max by (namespace, job, channel_id, channel_name) (bridgelink_channel_info))
 groups:
   - name: bridgelink
     rules:
       # A channel that was started and is now in any other state: stopped, paused, halted (which
-      # reads as stopped) or stuck between states, except on a server that Channel Coordinator keeps
-      # it stopped on. It fires only for a channel that was started at some point in the last day,
-      # so a channel stopped since Prometheus first saw it does not fire. It keeps firing until the
-      # channel starts again, or for up to one day after it was last started (the 1d lookback), then
-      # resolves even if the channel is still stopped.
+      # reads as stopped) or stuck between states, except where Channel Coordinator keeps it stopped.
+      # It fires only for a channel that was started at some point in the last day, so a channel
+      # stopped since Prometheus first saw it does not fire. It keeps firing until the channel starts
+      # again, or for up to one day after it was last started (the 1d lookback), then resolves even
+      # if the channel is still stopped.
+      #
+      # The rule has two parts, joined by `or`, and one stop gives one alert:
+      #   - The channel is started on no server of the job, though one had it started. This part
+      #     does not use `instance`, so it keeps firing when every pod is replaced and each gets a
+      #     new address. Its alert names no server. It takes each address's newest reading of the
+      #     last 5m, which bridges the minute or two while a single server has no pod. After a
+      #     longer gap with no readings it resolves, and waits its `for` again.
+      #   - The channel is stopped on one server while others run it. This is tracked by address,
+      #     so the alert names that server, and ends when its pod is replaced.
       #
       # Channel Coordinator keeps a polling channel stopped on every server but its leader, and
-      # stops it on the old leader at every failover and drain. The rule leaves those servers out
-      # through bridgelink_coordinator_channel_leader, which is 1 on the leader and 0 on the others.
-      # It still fires on a server that reports 1 and is not running the channel, a channel paused
+      # stops it on the old leader at every failover and drain. Both parts leave that out through
+      # bridgelink_coordinator_channel_leader, which is 1 on the leader and 0 on the others. The
+      # rule still fires where a server reports 1 and is not running the channel, a channel paused
       # through the Coordinator included.
       #
       # A drained server stops reporting that metric, so the rule looks back one day for it. Keep
-      # the two [1d] windows the same: with a shorter second one, a drained server starts to fire
-      # late. Because of that lookback, a channel taken out of the Coordinator can stay quiet here
-      # for up to one day.
+      # all four [1d] windows the same: with a shorter one on the leader metric, a drained server
+      # starts to fire late. Because of that lookback, a channel taken out of the Coordinator can
+      # stay quiet here for up to one day.
       #
       # A channel a person sets to Stopped in the Coordinator does not fire here. Nor does one whose
       # coordination is disabled but that is still in the Coordinator's list: it reads 0 on every
@@ -51,20 +64,34 @@ groups:
       #   max by (channel_id) (bridgelink_coordinator_channel_leader) == 0
       - alert: BridgeLinkChannelStopped
         expr: |
-          max by (instance, job, channel_id) (bridgelink_channel_state{state="started"}) == 0
-          and on (instance, job, channel_id)
-          max by (instance, job, channel_id) (max_over_time(bridgelink_channel_state{state="started"}[1d])) == 1  # example value
-          unless on (instance, job, channel_id)
           (
-            max by (instance, job, channel_id) (max_over_time(bridgelink_coordinator_channel_leader[1d]))  # example value
-            unless on (instance, job, channel_id)
-            max by (instance, job, channel_id) (bridgelink_coordinator_channel_leader) == 1
+            max by (namespace, job, channel_id) (last_over_time(bridgelink_channel_state{state="started"}[5m])) == 0  # example value
+            and on (namespace, job, channel_id)
+            max by (namespace, job, channel_id) (max_over_time(bridgelink_channel_state{state="started"}[1d])) == 1  # example value
+            unless on (namespace, job, channel_id)
+            (
+              max by (namespace, job, channel_id) (max_over_time(bridgelink_coordinator_channel_leader[1d]))  # example value
+              unless on (namespace, job, channel_id)
+              max by (namespace, job, channel_id) (bridgelink_coordinator_channel_leader) == 1
+            )
+          )
+          or on (namespace, job, channel_id)
+          (
+            max by (namespace, instance, job, channel_id) (bridgelink_channel_state{state="started"}) == 0
+            and on (namespace, instance, job, channel_id)
+            max by (namespace, instance, job, channel_id) (max_over_time(bridgelink_channel_state{state="started"}[1d])) == 1  # example value
+            unless on (namespace, instance, job, channel_id)
+            (
+              max by (namespace, instance, job, channel_id) (max_over_time(bridgelink_coordinator_channel_leader[1d]))  # example value
+              unless on (namespace, instance, job, channel_id)
+              max by (namespace, instance, job, channel_id) (bridgelink_coordinator_channel_leader) == 1
+            )
           )
         for: 5m  # example value
         labels:
           severity: warning
         annotations:
-          summary: BridgeLink channel {{ $labels.channel_id }} on {{ $labels.instance }} is no longer started
+          summary: BridgeLink channel {{ $labels.channel_id }} {{ if $labels.instance }}on {{ $labels.instance }} is no longer started{{ else }}in {{ $labels.job }} is not started on any server{{ end }}
 
       # A destination's queue that is both large and still growing. A stopped or halted destination
       # reports the depth it had when it stopped, so a backlog that is not moving does not fire.
