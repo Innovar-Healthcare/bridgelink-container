@@ -16,6 +16,9 @@ evaluation_interval: 1m
 
 tests:
   # ---- BridgeLinkChannelStopped ------------------------------------------------------------
+  # A channel started on no server gives one alert that names no server. One stopped on a server while
+  # another runs it gives an alert that names the server it stopped on.
+  #
   # Started for 30 minutes, then stopped: fires once the stop has lasted past the rule's for.
   - name: a channel that was started and then stopped fires
     interval: 1m
@@ -34,11 +37,10 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
-              instance: bl-0:9140
               job: bl-bridgelink-metrics
               channel_id: 00000000-0000-0000-0000-000000000001
             exp_annotations:
-              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 on bl-0:9140 is no longer started
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 in bl-bridgelink-metrics is not started on any server
 
   # Stopped since Prometheus first saw it, such as a channel deployed stopped: no alert.
   - name: a channel stopped since it was first seen does not fire
@@ -75,11 +77,10 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
-              instance: bl-0:9140
               job: bl-bridgelink-metrics
               channel_id: 00000000-0000-0000-0000-000000000003
             exp_annotations:
-              summary: BridgeLink channel 00000000-0000-0000-0000-000000000003 on bl-0:9140 is no longer started
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000003 in bl-bridgelink-metrics is not started on any server
 
   # A channel that stays started: no alert.
   - name: a channel that stays started does not fire
@@ -197,11 +198,10 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
-              instance: bl-0:9140
               job: bl-bridgelink-metrics
               channel_id: 00000000-0000-0000-0000-000000000001
             exp_annotations:
-              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 on bl-0:9140 is no longer started
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 in bl-bridgelink-metrics is not started on any server
 
   # Channel 1 is coordinated and running; channel 2 on the same server is not coordinated.
   - name: a channel the Coordinator does not manage fires on a server that has the Coordinator
@@ -221,11 +221,10 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
-              instance: bl-0:9140
               job: bl-bridgelink-metrics
               channel_id: 00000000-0000-0000-0000-000000000002
             exp_annotations:
-              summary: BridgeLink channel 00000000-0000-0000-0000-000000000002 on bl-0:9140 is no longer started
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000002 in bl-bridgelink-metrics is not started on any server
 
   # Each server is judged by its own leader series, never another's for the same channel id.
   - name: a leader series on one server does not quiet the same channel on another
@@ -273,11 +272,255 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
-              instance: bl-0:9140
               job: bl-bridgelink-metrics
               channel_id: 00000000-0000-0000-0000-000000000001
             exp_annotations:
-              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 on bl-0:9140 is no longer started
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 in bl-bridgelink-metrics is not started on any server
+
+  # Replaced pods. A new pod has a new address, so every one of its series is new, and the old pod's
+  # end with `stale`. In these cases the pods are replaced about an hour in.
+  #
+  # Two pods run the channel and it stops on both at 31 minutes. Both pods are then replaced while it
+  # stays stopped. The alert is still firing 1 and 2 minutes after the last old address goes, so it did
+  # not start its 5-minute wait again. It clears once the channel starts on one of the new pods.
+  - name: a stopped channel keeps firing after every pod is replaced, and clears when it starts
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{instance="10.0.0.11:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x30 0x30 stale'
+      - series: 'bridgelink_channel_state{instance="10.0.0.12:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x30 0x33 stale'
+      - series: 'bridgelink_channel_state{instance="10.0.0.21:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '_x63 0x26 1x30'
+      - series: 'bridgelink_channel_state{instance="10.0.0.22:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '_x66 0x60'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000001
+            exp_annotations:
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 in bl-bridgelink-metrics is not started on any server
+      - eval_time: 66m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000001
+            exp_annotations:
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 in bl-bridgelink-metrics is not started on any server
+      - eval_time: 67m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000001
+            exp_annotations:
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 in bl-bridgelink-metrics is not started on any server
+      - eval_time: 85m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000001
+            exp_annotations:
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 in bl-bridgelink-metrics is not started on any server
+      - eval_time: 91m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+
+  # One server, with no reading at all for 2 minutes between the old pod and the new one.
+  - name: a stopped channel on a single server keeps firing across the gap while its pod is replaced
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{instance="10.0.0.11:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x30 0x30 stale'
+      - series: 'bridgelink_channel_state{instance="10.0.0.21:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '_x64 0x40'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000001
+            exp_annotations:
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 in bl-bridgelink-metrics is not started on any server
+      - eval_time: 64m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000001
+            exp_annotations:
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 in bl-bridgelink-metrics is not started on any server
+      - eval_time: 65m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000001
+            exp_annotations:
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 in bl-bridgelink-metrics is not started on any server
+      - eval_time: 85m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000001
+            exp_annotations:
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 in bl-bridgelink-metrics is not started on any server
+
+  # Two releases of the same name in different namespaces have the same job name. The channel runs in
+  # one and is stopped in the other, whose pod is then replaced.
+  - name: a stopped channel fires for its own namespace while the same channel runs in another
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{namespace="hospital-a",instance="10.0.0.11:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x30 0x30 stale'
+      - series: 'bridgelink_channel_state{namespace="hospital-a",instance="10.0.0.21:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '_x63 0x40'
+      - series: 'bridgelink_channel_state{namespace="hospital-b",instance="10.0.0.12:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x120'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: hospital-a
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000001
+            exp_annotations:
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 in bl-bridgelink-metrics is not started on any server
+      - eval_time: 64m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: hospital-a
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000001
+            exp_annotations:
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 in bl-bridgelink-metrics is not started on any server
+      - eval_time: 85m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: hospital-a
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000001
+            exp_annotations:
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 in bl-bridgelink-metrics is not started on any server
+
+  # The first server is drained at 31 minutes and the second takes the channel over. The drained
+  # server's pod is then replaced and stays drained, so it reports no leader series at its new address.
+  - name: a coordinated channel does not fire on a drained server whose pod is replaced
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{instance="10.0.0.11:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x30 0x30 stale'
+      - series: 'bridgelink_coordinator_channel_leader{instance="10.0.0.11:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001"}'
+        values: '1x30 stale'
+      - series: 'bridgelink_channel_state{instance="10.0.0.21:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '_x63 0x60'
+      - series: 'bridgelink_channel_state{instance="10.0.0.12:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '0x30 1x90'
+      - series: 'bridgelink_coordinator_channel_leader{instance="10.0.0.12:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001"}'
+        values: '0x30 1x90'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+      - eval_time: 64m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+      - eval_time: 85m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+
+  # A person sets the channel to Stopped at 31 minutes, so no server reports a leader series for it, and
+  # none does at the new addresses either.
+  - name: a coordinated channel a person sets to Stopped does not fire after every pod is replaced
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{instance="10.0.0.11:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x30 0x30 stale'
+      - series: 'bridgelink_coordinator_channel_leader{instance="10.0.0.11:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001"}'
+        values: '1x30 stale'
+      - series: 'bridgelink_channel_state{instance="10.0.0.12:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '0x64 stale'
+      - series: 'bridgelink_coordinator_channel_leader{instance="10.0.0.12:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001"}'
+        values: '0x30 stale'
+      - series: 'bridgelink_channel_state{instance="10.0.0.21:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '_x63 0x60'
+      - series: 'bridgelink_channel_state{instance="10.0.0.22:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '_x67 0x60'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+      - eval_time: 68m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+      - eval_time: 85m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+
+  # Without Channel Coordinator, a polling channel is started on one pod by hand and left stopped on the
+  # others. Both pods are replaced, and it is started on the other one 3 minutes later.
+  - name: a polling channel run on one pod does not fire when it is started on another pod after a restart
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{instance="10.0.0.11:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x61 stale'
+      - series: 'bridgelink_channel_state{instance="10.0.0.12:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '0x61 stale'
+      - series: 'bridgelink_channel_state{instance="10.0.0.21:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '_x63 0x60'
+      - series: 'bridgelink_channel_state{instance="10.0.0.22:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '_x63 0x2 1x60'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+      - eval_time: 67m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+      - eval_time: 85m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+
+  # Stopped on one server while another still runs it: one alert, naming the server it stopped on.
+  - name: a channel stopped on one server and running on another fires once, for the server it stopped on
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{instance="10.0.0.11:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x30 0x30'
+      - series: 'bridgelink_channel_state{instance="10.0.0.12:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x60'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: 10.0.0.11:9140
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000001
+            exp_annotations:
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 on 10.0.0.11:9140 is no longer started
 
   # ---- BridgeLinkQueueGrowing --------------------------------------------------------------
   # Rising from 0 to 600 over an hour: well above the threshold and higher than before.
