@@ -485,6 +485,14 @@ public final class BridgeLinkBootstrap {
     }
 
     // ---- 9. Launch the server (replaces `exec ./blserver`) ----------------------------------
+
+    /**
+     * How long a stopping server has before it is killed. Just under the 120 seconds the Helm chart
+     * gives a cluster's pods, so the launcher still exits by itself. Docker or Kubernetes ends the
+     * container sooner when its own limit is shorter.
+     */
+    static final long STOP_TIMEOUT_SECONDS = 110;
+
     static void launchServer() throws IOException, InterruptedException {
         String javaBin = Paths.get(System.getProperty("java.home"), "bin", "java").toString();
 
@@ -517,7 +525,7 @@ public final class BridgeLinkBootstrap {
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             p.destroy();                                    // SIGTERM to the server
             try {
-                if (!p.waitFor(30, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly();
+                if (!p.waitFor(STOP_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly();
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }

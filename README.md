@@ -325,10 +325,11 @@ Behavior notes specific to the hardened image:
   `ALLOW_INSECURE` consistently to *all* downloads (keystore, extensions, custom jars,
   custom properties/vmoptions). All downloads verify TLS by default on both images.
 * **Graceful shutdown window.** On `docker stop` the launcher forwards the signal to the engine
-  and allows up to 30 seconds for queues/DB connections to drain — but Docker's default stop
-  timeout is 10 seconds, after which the container is killed. For queue-heavy deployments give it
-  headroom: `docker stop -t 35`, compose `stop_grace_period: 35s`, or a pod
-  `terminationGracePeriodSeconds: 35`.
+  and allows up to 110 seconds for queues/DB connections to drain. Docker and Kubernetes still end
+  the container at their own limit when that is shorter: 10 seconds by default for Docker, 30 for a
+  pod. For queue-heavy deployments give it headroom: `docker stop -t 120`, compose
+  `stop_grace_period: 120s`, or a pod `terminationGracePeriodSeconds: 120`. The Helm chart sets that
+  for a cluster.
 
 **Test** the images (no-shell [DHI], boot, config/secret/extension injection, Postgres/MySQL, graceful
 shutdown, persistence) with the acceptance suite `test/image-test.sh` — the same suite CI runs on PRs:
