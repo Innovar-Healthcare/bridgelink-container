@@ -63,6 +63,12 @@ Channel Coordinator is not checked: a cluster runs without it, and the chart can
 {{- if not $bl.keystore.existingSecret -}}
 {{- fail "bridgelink.keystore.existingSecret is required with bridgelink.cluster.enabled: every pod must use the same data-encryption key, or one pod could not read what another stored. See \"Running a cluster\" in the chart README for how to make the Secret." -}}
 {{- end -}}
+{{- /* Kubernetes puts the StatefulSet's name and an 11-character suffix in a pod label, which holds
+63. Over that it creates the StatefulSet and never a pod. */ -}}
+{{- $fullname := include "bridgelink.fullname" . -}}
+{{- if gt (len $fullname) 49 -}}
+{{- fail (printf "the release's full name %q is %d characters, and bridgelink.cluster.enabled needs 49 or fewer. Set fullnameOverride to a shorter name." $fullname (len $fullname)) -}}
+{{- end -}}
 {{- $db := include "bridgelink.cluster.userEnv" (list $ "MP_DATABASE") | fromJson -}}
 {{- if or $db.from (ne $db.value "postgres") -}}
 {{- fail (printf "MP_DATABASE must be the plain value \"postgres\" with bridgelink.cluster.enabled, not %s: a cluster runs on PostgreSQL only." (ternary (printf "read through %s" $db.from) (quote $db.value) (ne $db.from ""))) -}}

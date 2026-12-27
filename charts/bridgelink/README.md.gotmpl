@@ -371,7 +371,7 @@ It does not need the Channel Coordinator plugin, but polling channels do; see
      --from-literal=keystore.storepass="$STOREPASS" --from-literal=keystore.keypass="$KEYPASS"
    ```
 
-   Back up the Secret. Nothing else holds the key.
+   Back up the Secret, since nothing else holds the key, then delete the `keystore` folder.
 
 2. **Set the values**, then install:
 
@@ -423,8 +423,8 @@ The install or upgrade fails, naming the setting, when a value would make a clus
 example another database type or a different value for one of the first four settings. The chart
 cannot see inside a `mirth.properties` file you mount or download, so keep these settings out of it.
 
-Keep `<fullname>` to 49 characters or fewer. Kubernetes adds a suffix to the StatefulSet's name in a
-pod label, and a label holds 63 characters.
+`<fullname>` must be 49 characters or fewer, which the chart checks: Kubernetes adds a suffix to the
+StatefulSet's name in a pod label, and a label holds 63 characters.
 
 ### Scaling and restarting
 
@@ -444,6 +444,7 @@ cluster. So **stop every pod first** when you change the BridgeLink image or tur
 1. Upgrade with `bridgelink.replicaCount=0` and every other setting, the image included, as it is now.
 2. Wait until the pods are gone:
    `kubectl get pods -l app=bl,app.kubernetes.io/instance=<release>` lists none.
+   A pod that is not ready can hold up the others; delete it with `kubectl delete pod`.
 3. Upgrade again with the new image or `bridgelink.cluster.enabled=true`, and the number of pods you want.
 
 The chart checks this: `helm upgrade` fails and changes nothing while such pods are running. The
@@ -453,17 +454,23 @@ check needs permission to list pods and read StatefulSets in the namespace.
 
 - Argo CD, or any tool that renders the chart with `helm template`
 - `helm rollback` to another BridgeLink version, or to a release from before the cluster
-- turning the cluster off again
+- turning the cluster off again. The single pod recovers unfinished messages, so starting it beside
+  the cluster's pods would send theirs twice.
+- `helm uninstall` followed by an install, while the old pods are still stopping
+- changing the image in the same upgrade as `bridgelink.replicaCount=0`, then raising the count before
+  the old pods are gone
 - changing to another version of the Channel Coordinator plugin
 - a new image pushed under the same tag
 
 ### Moving a one-pod release to a cluster
 
-1. Set `MP_EXTENSION_PROPERTIES_PROVIDER: database` under `bridgelink.environment` and upgrade while
-   it is still one pod. It restarts once. Check your plugin settings, which now come from the database.
-2. Copy the keystore into a Secret, as in [Setting one up](#setting-one-up).
-3. Turn off internal queues, and let the queues empty.
-4. Move to BridgeLink 27.3 or later, if you have not.
+1. Move to BridgeLink 27.3 or later as one pod, if you have not. Do not combine this with the steps
+   below.
+2. Set `MP_EXTENSION_PROPERTIES_PROVIDER: database` under `bridgelink.environment` and upgrade while
+   it is still one pod. It restarts once. Check which plugins are turned on: that now comes from the
+   database, and a cluster pod starts without the old pod's files.
+3. Copy the keystore into a Secret, as in [Setting one up](#setting-one-up).
+4. Turn off internal queues, and let the queues empty.
 5. [Stop every pod](#stopping-every-pod-before-an-upgrade), then turn the cluster on.
 
 Keep the server ID. The old `<fullname>-appdata` claim stays in place, unused; keep it until you have
@@ -1126,9 +1133,9 @@ evaluation only; in a restricted namespace, use an external database.
   value after installing, the database still has the original password, and BridgeLink is now refused.
   Set the database password to match your values (the local socket needs no password):
   `kubectl exec $(kubectl get pod -l app=postgres,app.kubernetes.io/instance=<release> -o name) -- psql -U <username> -d <database> -c "ALTER USER <username> PASSWORD '<password>'"`
-- **`bridgelink.replicaCount` must be the integer `0` or `1`.** Quoted strings such as
-  `"1"` are rejected by the schema, and since chart 0.13.0 a higher value needs
-  `bridgelink.cluster.enabled`.
+- **`bridgelink.replicaCount` must be an integer, and more than `1` needs
+  `bridgelink.cluster.enabled`** (chart 0.13.0; before that, no higher value was accepted). Quoted
+  strings such as `"1"` are rejected by the schema.
 - **Upgrades use `strategy: Recreate`**, so expect a short outage while the old pod stops and the new
   one starts. If this upgrade fails with `spec.strategy.rollingUpdate: Forbidden: may not be specified
   when strategy type is 'Recreate'`, your tool applied it server-side: Helm 4 for a release it
