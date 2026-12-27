@@ -70,7 +70,8 @@ bridgelink:
   # appdata holds keystore.jks: the data-encryption key and the TLS certificate. If it is lost, every
   # message stored with encryption on can no longer be read. Keep it either on a volume (persistence)
   # or in a Secret you manage (keystore.existingSecret), and back it up with its passwords. See the
-  # README's "Keystore and appdata" section.
+  # README's "Keystore and appdata" section. A cluster (`cluster.enabled`) takes the keystore from the
+  # Secret only, and does not use persistence.
   persistence:
     # -- Keep appdata on a PersistentVolumeClaim, so the keystore survives pod replacement (node
     # drains, upgrades, Karpenter consolidation). With `false`, appdata is an emptyDir and a replaced
@@ -117,9 +118,10 @@ bridgelink:
     # `keystore.storepass` and `keystore.keypass`. When set, the keystore is copied into appdata at
     # every start (the Secret wins over what is on the volume) and the passwords replace
     # `MP_KEYSTORE_STOREPASS` and `MP_KEYSTORE_KEYPASS`, unless `credentials.existingSecret`
-    # supplies them. Works with or without `persistence`. The
-    # keystore must come from a BridgeLink server's appdata, so it already holds the data-encryption
-    # key: one with only a TLS certificate gets a new key at every start. See the README.
+    # supplies them. Works with or without `persistence`. Required
+    # with `cluster.enabled`. The keystore must already hold the data-encryption key, so take it from a
+    # BridgeLink server's appdata or make it as the README's "Running a cluster" section shows: one with
+    # only a TLS certificate gets a new key at every start.
     existingSecret: ""
 
   # Image for the init container that copies the keystore from `keystore.existingSecret`. Not used
@@ -236,7 +238,8 @@ bridgelink:
   # the templates were unreachable and `--set bridgelink.readinessProbe...` was schema-rejected.
   # That schema bug is fixed, so all three are now settable.
   #
-  # Only livenessProbe is ON by default, deliberately. The startup and readiness probes exec a probe
+  # Only livenessProbe is ON by default, deliberately, except in a cluster (`cluster.enabled`), whose
+  # image is new enough to carry the probe: there the two below are used unless you set your own. The startup and readiness probes exec a probe
   # binary at /opt/bridgelink/bootstrap/BridgeLinkHealthcheck, which exists only in images built from
   # this repo at or after the commit that added it. Enabling them against an older
   # published image gives a container that cannot run the probe, a startup probe that exhausts its
@@ -277,11 +280,11 @@ bridgelink:
   # (~50-80MB alongside the server), so leave headroom under resources.limits.memory if you raise
   # -Xmx toward the limit.
 
-  # -- Startup probe. Disabled by default because it needs an image carrying the probe binary — see
+  # -- Startup probe. On in a cluster; otherwise disabled by default because it needs an image carrying the probe binary — see
   # the block above for the values to paste in once it does.
   startupProbe: null
 
-  # -- Readiness probe. Disabled by default for the same reason as startupProbe; see above. Note
+  # -- Readiness probe. On in a cluster; otherwise disabled by default for the same reason as startupProbe; see above. Note
   # that until you enable it, a pod is considered Ready as soon as its container is running, which
   # means Service traffic can reach BridgeLink while the engine is still deploying channels.
   readinessProbe: null
@@ -345,7 +348,7 @@ bridgelink:
   # render a large one as `3e+06`. The three passwords below are not set as plain variables: the chart
   # stores them in its own Secret (see `credentials`). For other values from a Secret, use `extraEnv`.
   environment:
-    # -- Database type (postgres, mysql, oracle, sqlserver)
+    # -- Database type (postgres, mysql, oracle, sqlserver). A cluster needs `postgres`.
     MP_DATABASE: "postgres"
     # -- JDBC URL of the database, passed through unchanged, so any scheme, port and parameters work
     # (for Amazon RDS, e.g. `jdbc:postgresql://<endpoint>:5432/bridgelinkdb?sslmode=require`). A value
@@ -362,7 +365,7 @@ bridgelink:
     # -- Server ID, a UUID. Required on a new install: the install fails without it and prints a
     # freshly generated one to use. Record it: BridgeLink licenses are issued against it. Keep it for
     # the life of the server or cluster, since queued messages are recovered only under the ID that
-    # stored them. An autoscaling cluster shares one ID. An upgrade that leaves it empty keeps
+    # stored them. Every pod of a cluster shares it. An upgrade that leaves it empty keeps
     # `7d760af2-680a-4a19-b9a2-c4685df61ebc`, the ID every install shared before chart 0.9.0. See the
     # README's "Server ID" section.
     SERVER_ID: ""
@@ -372,7 +375,7 @@ bridgelink:
     # -- Keystore store password. Stored in the chart's Secret, not the pod spec. Never change it
     # after the first start.
     MP_KEYSTORE_STOREPASS: bridgelinkKeypass
-    # -- Configuration map location
+    # -- Configuration map location. A cluster needs `database`.
     MP_CONFIGURATIONMAP_LOCATION: database
 
 # @section PostgreSQL Settings

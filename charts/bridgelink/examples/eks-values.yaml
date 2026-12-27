@@ -73,7 +73,8 @@ bridgelink:
   # appdata holds keystore.jks, and with it the key that decrypts every message stored with
   # encryption on. An EBS volume lives in one availability zone: the pod can move to another node in
   # that zone, but if no node there can take it, the pod stays Pending until one can. Back the volume
-  # up (EBS snapshots or AWS Backup), together with the keystore passwords.
+  # up (EBS snapshots or AWS Backup), together with the keystore passwords. A cluster of several pods
+  # takes the keystore from a Secret instead (see "Running a cluster" in the README).
   persistence:
     enabled: true
     storageClass: gp3
@@ -96,7 +97,7 @@ bridgelink:
     annotations:
       service.beta.kubernetes.io/aws-load-balancer-scheme: internal
       service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
-      # BridgeLink runs one pod, in one zone, so without cross-zone load balancing the NLB's address
+      # This file runs one BridgeLink pod, in one zone, so without cross-zone load balancing the NLB's address
       # in every other zone has no target, and a sender that resolves one of those addresses cannot
       # connect. Costs inter-zone data transfer, which is small at MLLP volumes.
       service.beta.kubernetes.io/aws-load-balancer-attributes: load_balancing.cross_zone.enabled=true

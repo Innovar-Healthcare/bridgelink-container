@@ -168,8 +168,7 @@ spec:
         bridgelink.cluster.validate has already refused an unsafe value of the user's. */}}
         {{- if $cluster }}
         {{- $set := include "bridgelink.cluster.sharedEnv" . | fromJson }}
-        {{- $recovery := "MP_SERVER_MESSAGERECOVERY_ENABLED" }}
-        {{- $_ := set $set $recovery (include "bridgelink.envString" (get $env $recovery) | default "false") }}
+        {{- $_ := set $set "MP_SERVER_MESSAGERECOVERY_ENABLED" (include "bridgelink.cluster.recovery" .) }}
         {{- range $key, $value := $set }}
         {{- if not (has $key $extra) }}
         {{- $_ := set $env $key $value }}

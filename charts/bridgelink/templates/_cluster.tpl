@@ -43,6 +43,13 @@ environment, and the last of two entries with one name beats the first, as Kuber
 {{- end }}
 
 {{/*
+Whether message recovery is on in a cluster, "true" or "false": off unless the user turns it on.
+*/}}
+{{- define "bridgelink.cluster.recovery" -}}
+{{- (include "bridgelink.cluster.userEnv" (list $ "MP_SERVER_MESSAGERECOVERY_ENABLED") | fromJson).value | default "false" -}}
+{{- end }}
+
+{{/*
 Fails the render on settings that are unsafe with more than one pod, naming the setting to change.
 Channel Coordinator is not checked: a cluster runs without it, and the chart cannot see it.
 */}}
