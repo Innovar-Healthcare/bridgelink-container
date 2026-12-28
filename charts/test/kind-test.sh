@@ -5,7 +5,7 @@
 # it: that BridgeLink becomes ready, that an upgrade never runs two BridgeLink pods at once, that a
 # message stored encrypted stays readable after the pod is replaced (keystore on the claim, then
 # from a Secret, then from one made with keytool before any server ran), that turning the cluster
-# on beside a running pod is refused, and so is a new image while cluster pods exist, that an upgrade
+# on beside a running pod is refused, naming a wrong setting first if there is one, and so is a new image while cluster pods exist, that an upgrade
 # never changes a cluster's server ID without being told to, that evicting every cluster pod leaves
 # one ready throughout, that stopping a cluster pod refuses no new connection, that a channel
 # listener on an extra port answers through the listener Service, that the metrics block puts the metrics port on a ClusterIP Service of its own
@@ -433,6 +433,22 @@ elif grep -q "bridgelink.replicaCount=0" "$WORK/cluster.err"; then
 else
   bad "the refusal does not say to set bridgelink.replicaCount=0 first: $(head -c 400 "$WORK/cluster.err")"
 fi
+# A setting the cluster cannot run with is named while BridgeLink still runs. Naming only the running
+# pod would send the user to stop every pod first, and to find the wrong setting during the outage.
+refused_for() {   # <what is wrong> <what the message must say> <helm arguments...>
+  local what="$1" want="$2"; shift 2
+  if h upgrade bl "$CHART" "${CLUSTER_ARGS[@]}" "$@" >/dev/null 2>"$WORK/cluster.err"; then
+    bad "turning the cluster on with $what was accepted"
+  elif grep -qF -- "$want" "$WORK/cluster.err" && ! grep -q "replicaCount=0" "$WORK/cluster.err"; then
+    ok "with the pod still running, turning the cluster on with $what names that setting"
+  else
+    bad "turning the cluster on with $what does not name that setting before the running pod: $(head -c 400 "$WORK/cluster.err")"
+  fi
+}
+refused_for "no keystore Secret" "bridgelink.keystore.existingSecret is required" \
+  --set-string bridgelink.keystore.existingSecret=
+refused_for "an image older than 27.3" 'bridgelink.image.tag "26.9.0" is older than 27.3' \
+  --set-string bridgelink.image.tag=26.9.0
 AFTER="$(pod_state)"
 [[ "$BEFORE" == *"=True "* ]] && [ "$AFTER" = "$BEFORE" ] && [ -z "$(k get statefulset -o name)" ] \
   && ok "the running pod is untouched and Ready, and no StatefulSet was created" \

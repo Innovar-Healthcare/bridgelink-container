@@ -316,14 +316,10 @@ chown -R 65532:65532 ./appdata
 docker compose -f docker-compose.dhi.yml up
 ```
 
-For Kubernetes, deploy the Helm chart with `--set bridgelink.runAsUser=65532 --set bridgelink.runAsGroup=65532`.
+For Kubernetes, deploy the Helm chart with `--set bridgelink.image.tag=26.9.0-dhi --set bridgelink.runAsUser=65532 --set bridgelink.runAsGroup=65532`.
 
 Behavior notes specific to the hardened image:
 
-* **`ALLOW_INSECURE` also applies to `KEYSTORE_DOWNLOAD`.** On the Rocky image the keystore
-  download always verifies TLS regardless of `ALLOW_INSECURE`; the hardened image applies
-  `ALLOW_INSECURE` consistently to *all* downloads (keystore, extensions, custom jars,
-  custom properties/vmoptions). All downloads verify TLS by default on both images.
 * **Graceful shutdown window.** On `docker stop` the launcher forwards the signal to the engine
   and allows up to 110 seconds for queues/DB connections to drain. Docker and Kubernetes still end
   the container at their own limit when that is shorter: 10 seconds by default for Docker, 30 for a
@@ -379,9 +375,8 @@ Both images are scanned for OS and library vulnerabilities with [Trivy](https://
   (`--ignore-unfixed`, OS packages only) — the layer this repo controls. Unfixed OS CVEs (no upstream
   patch yet) don't fail the build but are still reported.
 - **Library / application-JAR CVEs are _not_ gated here.** They come from the BridgeLink release
-  tarball baked in via `BINARY_URL` (see [What this repo is](#what-this-repo-is)); this repo can't fix
-  them — only a new Core release can. They are reported in the SARIF above and tracked against Core
-  separately.
+  tarball baked in via `BINARY_URL`; this repo can't fix them, only a new Core release can. They are
+  reported in the SARIF above and tracked against Core separately.
 
 ### Scan locally
 
@@ -466,11 +461,9 @@ services:
     platform: linux/amd64
     environment:
         - MP_DATABASE=postgres
-        - MP_DATABASE_URL=jdbc:postgresql://10.5.0.5:5432/bridgelinkdb
-        - MP_DB_SCHEMA=bridgelinkdb
+        - MP_DATABASE_URL=jdbc:postgresql://db:5432/bridgelinkdb
         - MP_DATABASE_USERNAME=bridgelinktest
         - MP_DATABASE_PASSWORD=bridgelinktest
-        - MP_DATABASE_DBNAME=bridgelinkdb
         - MP_DATABASE_MAX__CONNECTIONS=20
         - MP_DATABASE_CONNECTION_MAXRETRY=2
         - MP_DATABASE_RETRY_WAIT=10000
@@ -488,7 +481,7 @@ services:
     environment:
       - POSTGRES_USER=bridgelinktest
       - POSTGRES_PASSWORD=bridgelinktest
-      - POSTGRES_DB=bridgelinktest
+      - POSTGRES_DB=bridgelinkdb
     expose:
       - 5432
 ```
@@ -512,10 +505,9 @@ You can also use a separate file containing all of your environment variables us
 
 ```bash
 MP_DATABASE=postgres
-MP_DATABASE_URL=jdbc:postgresql://10.5.0.5:5432/bridgelinkdb
+MP_DATABASE_URL=jdbc:postgresql://<database host>:5432/bridgelinkdb
 MP_DATABASE_USERNAME=bridgelinktest
 MP_DATABASE_PASSWORD=bridgelinktest
-MP_DATABASE_DBNAME=bridgelinkdb
 MP_DATABASE_CONNECTION_MAXRETRY=2
 MP_DATABASE_RETRY_WAIT=10000
 SERVER_ID=xxxxx-xxxxxx-xxxxxx-xxxxx
@@ -550,6 +542,8 @@ The database type to use for BridgeLink's backend database. Options:
 The JDBC URL to use when connecting to the database. For example:
 * `jdbc:postgresql://serverip:5432/mirthdb`
 
+MySQL 8 without TLS needs `allowPublicKeyRetrieval=true` in the URL.
+
 <a name="env-database-username"></a>
 #### `MP_DATABASE_USERNAME`
 
@@ -566,7 +560,7 @@ The password to use when connecting to the database. If you don't want to use an
 The maximum number of connections to use for the internal messaging engine connection pool.
 
 <a name="env-database-max-retry"></a>
-#### `MP_DATABASE_MAX_RETRY`
+#### `MP_DATABASE_CONNECTION_MAXRETRY`
 
 On startup, if a database connection cannot be made for any reason, Connect will wait and attempt again this number of times. By default, will retry 2 times (so 3 total attempts).
 
@@ -634,7 +628,7 @@ Allow insecure SSL connections when downloading files during startup. This appli
 <a name="env-server-id"></a>
 #### `SERVER_ID`
 
-Set the `server.id` to a specific value. Use this to preserve or set the server ID across restarts and deployments. Using the env-var is preferred over storing `appdata` persistently
+Set the `server.id` to a specific value. Use this to preserve or set the server ID across restarts and deployments. Keep `appdata` as well: it holds the keystore, without which encrypted messages cannot be read. See [Keystore passwords](#keystore-passwords).
 
 ------------
 
@@ -699,7 +693,7 @@ services:
       - 8443:8443/tcp
 secrets:
   mirth_properties:
-    file: /local/path/to/mirth_properties
+    file: /local/path/to/secret.properties
 ```
 
 The **secrets** section at the bottom specifies the local file location for each secret.  Change `/local/path/to/secret.properties` to the correct local path and filename.
@@ -845,26 +839,6 @@ As with the appdata example, you can also configure this volume as part of your 
 
 ------------
 
-## Known Limitations
-
-Currently, only the Debian flavored images support the newest authentication scheme in MySQL 8. All others (the Alpine based images) will need the following to force the MySQL database container to start using the old authentication scheme:
-
-```yaml
-command: --default-authentication-plugin=mysql_native_password
-```
-
-Example:
-
-```yaml
-  db:
-    image: mysql
-    command: --default-authentication-plugin=mysql_native_password
-    environment:
-      ...
-```
-
-------------
-
 <a name="health-checks"></a>
 ## Health checks and readiness [↑](#top)
 
@@ -958,20 +932,25 @@ first boot can exceed the start period, raise it. **Amazon ECS is unaffected**: 
 
 Kubernetes ignores a Docker `HEALTHCHECK` entirely — the kubelet runs its own probes, from outside
 the container. The Helm chart configures all three (see
-[`charts/bridgelink/values.yaml`](charts/bridgelink/values.yaml)), but **only `livenessProbe` is
-enabled by default**:
+[`charts/bridgelink/values.yaml`](charts/bridgelink/values.yaml)). A cluster
+(`bridgelink.cluster.enabled`) turns all three on. For one pod, **only `livenessProbe` is enabled by
+default**:
 
 * **liveness** (on by default) is a cheap `httpGet` against **`/api/server/version`**, not
-  `/api/server/status`. Liveness restarts the pod, and a restart does not fix a database outage —
-  readiness already removes the pod from the Service without killing it. It needs nothing in the
-  image, so it works against any published tag.
-* **startup** and **readiness** (`null` by default, opt-in) `exec` the same probe the `HEALTHCHECK`
+  `/api/server/status`. Liveness restarts the pod, and a restart does not fix a database outage. It
+  needs nothing in the image, so it works against any published tag.
+* **startup** and **readiness** (`null` by default for one pod, opt-in) `exec` the same probe the `HEALTHCHECK`
   uses, because they must distinguish *ready* from *still starting*, and only the response body says
   which. They are off by default because that probe exists only in images built from this repo at or
   after the change that added it, and any chart version can be installed against an older image tag
   — so a default assuming a newer image would restart-loop those installs.
   `values.yaml` carries the exact block to paste in, and the chart prints a reminder to verify your
   image when you enable them.
+
+Readiness checks the status only until the server has first been ready, like the `HEALTHCHECK`. After
+that, **a database outage does not take the pod out of the Service**. Setting
+`BL_HEALTH_ALWAYS_STATUS=true` makes readiness follow the database again, and leaks a server thread
+per probe during an outage; see [What it checks, and why not the port](#what-it-checks-and-why-not-the-port).
 
 That last path choice is not cosmetic. When the database becomes unreachable, `/api/server/status`
 does not return `1` — it **blocks**, because computing the status opens a database connection.
@@ -985,8 +964,7 @@ Measured on one server with its database stopped:
 So a liveness probe pointed at `/api/server/status` times out and restarts the pod after
 `failureThreshold × periodSeconds` of *any* database outage. `/api/server/version` returns an
 in-memory value and needs no authentication, so it answers if and only if the JVM and Jetty are
-actually serving — which is what liveness should mean. Readiness still uses the status body, which
-is correct: there, a timeout *should* mean not-ready.
+actually serving, which is what liveness should mean.
 
 Three gotchas if you write these yourself: exec probes default to `timeoutSeconds: 1`, which a cold
 JVM plus a TLS handshake will exceed; an `httpGet` probe needs the `X-Requested-With` header or it

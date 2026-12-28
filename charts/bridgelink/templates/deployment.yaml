@@ -1,4 +1,9 @@
+{{- /* A cluster's settings are checked before its running pods, so a wrong setting is named while
+BridgeLink still runs and not once every pod has been stopped. */ -}}
 {{- include "bridgelink.cluster.validate" . }}
+{{- if include "bridgelink.cluster.enabled" . }}
+{{- include "bridgelink.cluster.guardUpgrade" . }}
+{{- end }}
 {{- include "bridgelink.cluster.guardServerId" . }}
 {{- if not (include "bridgelink.cluster.enabled" .) }}
 apiVersion: apps/v1

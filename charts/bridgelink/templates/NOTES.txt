@@ -116,10 +116,18 @@ Database connection (bundled PostgreSQL):
   For production, set postgres.enabled=false and use an external database such as Amazon RDS.
 {{- end }}
 
-{{- if $cluster }}
+{{- if eq (int .Values.bridgelink.replicaCount) 0 }}
+
+BridgeLink is stopped: bridgelink.replicaCount is 0, so the addresses above do not answer. Check that
+its pods are gone with:
+  kubectl get pods --namespace {{ .Release.Namespace }} -l app=bl,app.kubernetes.io/instance={{ .Release.Name }}
+To start it, upgrade again with bridgelink.replicaCount set to the number of pods to run.
+{{- else if $cluster }}
 
 This is a cluster of {{ .Values.bridgelink.replicaCount }} BridgeLink pods, which start one at a time. Watch them with:
   kubectl get pods --namespace {{ .Release.Namespace }} -l app=bl,app.kubernetes.io/instance={{ .Release.Name }} -w
+{{- end }}
+{{- if $cluster }}
 {{- if eq (include "bridgelink.cluster.recovery" .) "true" }}
 
 WARNING: message recovery is on. It is safe only while the Channel Coordinator plugin is loaded and

@@ -78,9 +78,9 @@ bridgelink_database_pool_connections_open{pool="read_only"} 2.0
 # TYPE bridgelink_database_pool_threads_waiting gauge
 bridgelink_database_pool_threads_waiting{pool="main"} 0.0
 bridgelink_database_pool_threads_waiting{pool="read_only"} 0.0
-# HELP bridgelink_server_info This BridgeLink server's id and version.
+# HELP bridgelink_server_info This BridgeLink server's id, version and hostname.
 # TYPE bridgelink_server_info gauge
-bridgelink_server_info{server_id="00000000-0000-0000-0000-000000000000",version="27.3.0"} 1
+bridgelink_server_info{server_id="00000000-0000-0000-0000-000000000000",version="27.3.0",hostname="example-bl-0"} 1
 # HELP bridgelink_server_status 1 when BridgeLink's status is OK, else 0. Checked without the database, so it does not show a database outage.
 # TYPE bridgelink_server_status gauge
 bridgelink_server_status 1.0

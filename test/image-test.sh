@@ -286,6 +286,39 @@ custom_jar_marker() {
   cat "$WORK/cj-marker-$id" 2>/dev/null
 }
 
+# What a private download link carries: a name and password before the host, and a signature in the
+# query string. Every download below uses both, and neither may reach the container log. Invented.
+DL_USER="dl-user-7f3a" DL_PASS="dl-pass-91c4" DL_SIG="dl-signature-5e2d"
+
+# signed <host/path> : the fixture URL for that path, as a private link.
+signed() { printf 'http://%s:%s@%s?sig=%s' "$DL_USER" "$DL_PASS" "$1" "$DL_SIG"; }
+
+# log_hides_links <container> <what> : fails, printing the lines, when the container's log holds any
+# private part of a link made by signed(). An empty log fails too: it proves nothing.
+log_hides_links() {
+  local name="$1" what="$2" leaks
+  docker logs "$name" >"$WORK/links.log" 2>&1
+  if [ ! -s "$WORK/links.log" ]; then bad "$what: the container log is empty"; return; fi
+  leaks="$(grep -aF -e "$DL_USER" -e "$DL_PASS" -e "$DL_SIG" "$WORK/links.log")"
+  if [ -z "$leaks" ]; then
+    ok "$what: no password or signature from a download link is in the container log"
+  else
+    bad "$what: the container log shows a download link's password or signature:"
+    printf '%s\n' "$leaks" | head -8 | cut -c1-240 | sed 's/^/      /'
+  fi
+}
+
+# Wait for a container that is expected to stop by itself, and print its exit code ("" on timeout).
+exit_code_of() {
+  local name="$1" timeout="${2:-60}" i=0
+  while [ "$i" -lt "$timeout" ]; do
+    if [ "$(docker inspect "$name" --format '{{.State.Status}}' 2>/dev/null)" = "exited" ]; then
+      docker inspect "$name" --format '{{.State.ExitCode}}'; return 0
+    fi
+    sleep 1; i=$((i+1))
+  done
+}
+
 # ---- fixtures ---------------------------------------------------------------------------------
 mkdir -p "$WORK/secrets" "$WORK/ext" "$WORK/httproot"
 # Includes a raw Latin-1 byte (0xE9, é) — regression guard: a non-UTF-8 customer file must not
@@ -315,24 +348,61 @@ fi
 
 docker network create "$NET" >/dev/null
 
-# ---- 0. Unit: healthcheck response parsing (host-side, no container) --------------------------
-# Guards the one piece of real logic in the probe. Skipped rather than failed where there is no JDK
-# on the host: this suite's contract is to test an image, and a missing host javac is not an image
-# defect. CI runners have one.
-info "0. Healthcheck response parsing (unit)"
+# ---- 0. Unit: healthcheck responses and printed links (host-side, no container) ---------------
+info "0. Healthcheck responses and messages, and printed download links (unit)"
+# How a download link is printed is written twice, because the hardened image has no shell. Both run
+# the same table. The standard image's half needs no JDK: it takes the function out of the entrypoint,
+# which cannot be sourced whole because it starts the server.
+PRINTED_LINKS="$SCRIPT_DIR/printed-links.txt"
+sed -n '/^printable_url() {$/,/^}$/p' "$REPO_ROOT/scripts/entrypoint.sh" > "$WORK/printable-url.sh"
+link_cases=0 link_misses=0
+if [ "$(tail -n 1 "$WORK/printable-url.sh")" = "}" ]; then   # else nothing, or more than the function
+  # shellcheck source=/dev/null # cut out of the entrypoint just above, so there is no file to follow
+  . "$WORK/printable-url.sh"
+  # The -n keeps a last line that has no newline at its end.
+  while IFS='|' read -r label link want || [ -n "$label" ]; do
+    case "$label" in ''|'#'*) continue ;; esac
+    link_cases=$((link_cases+1))
+    got="$(printable_url "$link")"
+    [ "$got" = "$want" ] && continue
+    link_misses=$((link_misses+1))
+    echo "  FAIL: print $label -> $got (expected $want)"
+  done < "$PRINTED_LINKS"
+else
+  echo "  could not take printable_url out of scripts/entrypoint.sh"
+fi
+if [ "$link_cases" -gt 0 ] && [ "$link_misses" = 0 ]; then
+  ok "standard image's rule: a printed download link has no password or signature, even when it is malformed ($link_cases cases)"
+else
+  bad "standard image's rule: $link_misses of $link_cases printed download link cases failed (see above)"
+fi
+
+# The Java cases are skipped rather than failed where there is no JDK on the host: this suite's
+# contract is to test an image, and a missing host javac is not an image defect. CI runners have one.
 if command -v javac >/dev/null && command -v java >/dev/null; then
   if javac -d "$WORK/unit" "$REPO_ROOT/bootstrap/BridgeLinkHealthcheck.java" \
        "$SCRIPT_DIR/BridgeLinkHealthcheckParseTest.java" >"$WORK/javac.log" 2>&1; then
-    if java -cp "$WORK/unit" BridgeLinkHealthcheckParseTest; then
-      ok "parseStatus handles both response shapes and rejects digit-bearing error bodies"
+    # The marker's folder does not exist, so the probe cannot write it and prints the note under test.
+    if BL_HEALTH_MARKER="$WORK/no-such-folder/marker" java -cp "$WORK/unit" BridgeLinkHealthcheckParseTest; then
+      ok "parseStatus handles both response shapes, and the probe's marker note names no ticket"
     else
-      bad "parseStatus unit cases failed (see above)"
+      bad "healthcheck unit cases failed (see above)"
     fi
   else
     bad "healthcheck probe did not compile"; cat "$WORK/javac.log"
   fi
+  if javac -d "$WORK/unit" "$REPO_ROOT/bootstrap/BridgeLinkBootstrap.java" \
+       "$SCRIPT_DIR/BridgeLinkBootstrapUrlTest.java" >"$WORK/javac.log" 2>&1; then
+    if java -cp "$WORK/unit" BridgeLinkBootstrapUrlTest "$PRINTED_LINKS"; then
+      ok "hardened image's rule: a printed download link has no password or signature, even when it is malformed"
+    else
+      bad "hardened image's rule: printed download link cases failed (see above)"
+    fi
+  else
+    bad "the bootstrap's link test did not compile"; cat "$WORK/javac.log"
+  fi
 else
-  echo "  SKIP: no host JDK — parse unit cases not run"
+  echo "  SKIP: no host JDK — Java unit cases not run"
 fi
 
 # ---- 1. Hardening: no shell / no bash in the runtime (DHI only) -------------------------------
@@ -494,6 +564,7 @@ fi
 cp "$WORK/mp" "$WORK/httproot/custom.properties"; echo "custom.download.marker = downloaded" >> "$WORK/httproot/custom.properties"
 printf -- '-server\n-Xmx333m\n-Djava.awt.headless=true\n-Dcustom.vmopt.marker=downloaded\n' > "$WORK/httproot/custom.vmoptions"
 head -c 2048 /dev/urandom > "$WORK/httproot/keystore.jks"   # dummy bytes: tests the download path, not JKS validity
+printf 'not a zip\n' > "$WORK/httproot/broken.zip"   # downloads, then cannot be unpacked
 # A real jar holding one class, inside a folder of the zip, so the resource's recursive scan is what
 # finds it. --release 17 keeps the class loadable on every image's runtime.
 mkdir -p "$WORK/cjar/src/blcustomjar"
@@ -531,20 +602,31 @@ wait_for_fixture fileserver "http://127.0.0.1/myextension.zip" 60 \
   || echo "  WARNING: http fixture never served; downloads in 5a/5b will fail for that reason"
 
 info "5a. EXTENSIONS_DOWNLOAD"
-run bl-dl --network "$NET" -e EXTENSIONS_DOWNLOAD="http://fileserver/myextension.zip"
+# One link that works, and one for each way a link fails: not found, not a zip, and not a URL (a space
+# in the host). Each failure prints a message of its own, and the server still starts.
+run bl-dl --network "$NET" \
+  -e EXTENSIONS_DOWNLOAD="$(signed fileserver/myextension.zip),$(signed fileserver/missing.zip),$(signed fileserver/broken.zip),$(signed 'file server/malformed.zip')"
 if wait_for_log bl-dl; then
   docker cp bl-dl:/opt/bridgelink/extensions/myextension/plugin.txt "$WORK/pl2" >/dev/null 2>&1 \
     && ok "downloaded + extracted via HttpClient" || bad "HTTP download/extract failed"
+  log_hides_links bl-dl "EXTENSIONS_DOWNLOAD"
+  # Still useful: the log says which file failed, without the private parts of its link.
+  if docker logs bl-dl 2>&1 | grep -qE 'Problem with (extensions download|download/extract) from http://fileserver/missing\.zip'; then
+    ok "the log names the link that failed, without its password and signature"
+  else
+    bad "the log does not name http://fileserver/missing.zip as the download that failed"
+  fi
 else
   bad "server did not start (download)"
 fi
 
 info "5b. CUSTOM_PROPERTIES / CUSTOM_VMOPTIONS / CUSTOM_JARS_DOWNLOAD"
 run bl-knobs --network "$NET" -p 8443 \
-  -e CUSTOM_PROPERTIES="http://fileserver/custom.properties" \
-  -e CUSTOM_VMOPTIONS="http://fileserver/custom.vmoptions" \
-  -e CUSTOM_JARS_DOWNLOAD="http://fileserver/custom-jars.zip"
+  -e CUSTOM_PROPERTIES="$(signed fileserver/custom.properties)" \
+  -e CUSTOM_VMOPTIONS="$(signed fileserver/custom.vmoptions)" \
+  -e CUSTOM_JARS_DOWNLOAD="$(signed fileserver/custom-jars.zip),$(signed fileserver/missing.zip),$(signed fileserver/broken.zip)"
 if wait_for_log bl-knobs; then
+  log_hides_links bl-knobs "CUSTOM_PROPERTIES, CUSTOM_VMOPTIONS and CUSTOM_JARS_DOWNLOAD"
   docker cp bl-knobs:/opt/bridgelink/conf/mirth.properties "$WORK/mp3" >/dev/null 2>&1
   grep -q '^custom.download.marker = downloaded' "$WORK/mp3" && ok "CUSTOM_PROPERTIES overwrote mirth.properties" || bad "CUSTOM_PROPERTIES not applied"
   vmopt_has bl-knobs '-Dcustom.vmopt.marker=downloaded' && ok "CUSTOM_VMOPTIONS applied" || bad "CUSTOM_VMOPTIONS not applied"
@@ -571,7 +653,7 @@ else
 fi
 
 info "5c. KEYSTORE_DOWNLOAD (verifies download writes appdata/keystore.jks)"
-run bl-ks --network "$NET" -e KEYSTORE_DOWNLOAD="http://fileserver/keystore.jks"
+run bl-ks --network "$NET" -e KEYSTORE_DOWNLOAD="$(signed fileserver/keystore.jks)"
 # The download happens before launch; don't gate on the (deliberately bogus) keystore booting.
 # Poll rather than fixed-sleep — a slow runner made a fixed sleep flaky.
 KS_OK=1 i=0
@@ -581,6 +663,25 @@ while [ "$i" -lt 60 ]; do
   sleep 1; i=$((i+1))
 done
 [ "$KS_OK" -eq 0 ] && ok "KEYSTORE_DOWNLOAD wrote appdata/keystore.jks" || bad "keystore download bytes differ/missing"
+log_hides_links bl-ks "KEYSTORE_DOWNLOAD"
+
+info "5c2. A failed CUSTOM_VMOPTIONS, CUSTOM_PROPERTIES or KEYSTORE_DOWNLOAD stops the container without showing the link"
+# These three stop the container, each with a message of its own, so each fails in a container of its
+# own: once on a link that is not found, and once on one that is not a URL.
+for setting in CUSTOM_VMOPTIONS CUSTOM_PROPERTIES KEYSTORE_DOWNLOAD; do
+  lname="bl-nolink-$(printf '%s' "$setting" | tr '[:upper:]_' '[:lower:]-')"
+  run "$lname-404" --network "$NET" -e "$setting=$(signed fileserver/missing.file)"
+  run "$lname-url" --network "$NET" -e "$setting=$(signed 'file server/malformed.file')"
+  for c in "$lname-404" "$lname-url"; do
+    code="$(exit_code_of "$c")"
+    if [ -n "$code" ] && [ "$code" != "0" ]; then
+      ok "$setting: a failed download stops the container (${c##*-}, exit $code)"
+    else
+      bad "$setting: the container did not stop on a failed download (${c##*-}, exit '${code:-still running}')"
+    fi
+    log_hides_links "$c" "$setting, failed (${c##*-})"
+  done
+done
 
 info "5d. ALLOW_INSECURE over self-signed https"
 if command -v openssl >/dev/null; then
@@ -665,13 +766,13 @@ docker run -d --name mysql --network "$NET" \
   -e MYSQL_USER=bridgelinktest -e MYSQL_PASSWORD=bridgelinktest \
   mysql:8 >/dev/null && CIDS+=(mysql)
 # allowPublicKeyRetrieval+useSSL=false: MySQL 8 defaults to caching_sha2_password, which needs one
-# of these for first auth over a plaintext connection. MP_DATABASE_MAX_RETRY widens the retry
+# of these for first auth over a plaintext connection. MP_DATABASE_CONNECTION_MAXRETRY widens the retry
 # window past MySQL 8's cold-init (~20-30s), which can exceed the default 2x10s on a cold runner.
 run bl-mysql --network "$NET" -p 8443 \
   -e MP_DATABASE=mysql \
   -e MP_DATABASE_URL="jdbc:mysql://mysql:3306/bridgelinkdb?allowPublicKeyRetrieval=true&useSSL=false" \
   -e MP_DATABASE_USERNAME=bridgelinktest -e MP_DATABASE_PASSWORD=bridgelinktest \
-  -e MP_DATABASE_MAX_RETRY=15
+  -e MP_DATABASE_CONNECTION_MAXRETRY=15
 if wait_for_log bl-mysql 'successfully started' 180; then
   docker logs bl-mysql 2>&1 | grep -q ', mysql,' && ok "using mysql backend" || bad "not on mysql"
   [ "$(api_code "$(https_port bl-mysql)")" = "200" ] && ok "API 200 (mysql)" || bad "API not 200 (mysql)"

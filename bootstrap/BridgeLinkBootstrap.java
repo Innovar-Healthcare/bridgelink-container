@@ -40,6 +40,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import javax.net.ssl.SSLContext;
@@ -148,7 +150,7 @@ public final class BridgeLinkBootstrap {
             System.out.println(envName + " is not set. Skipping download.");
             return;
         }
-        System.out.println("Downloading " + envName + " from: " + url);
+        System.out.println("Downloading " + envName + " from: " + printableUrl(url));
         Files.createDirectories(target.getParent());
         download(url, target);
         System.out.println("Successfully downloaded and saved to " + target);
@@ -240,19 +242,19 @@ public final class BridgeLinkBootstrap {
     static void downloadAndExtract(String envName, Path targetDir) throws Exception {
         String csv = System.getenv(envName);
         if (!isSet(csv)) return;
-        System.out.println("Downloading from " + envName + ": " + csv);
+        System.out.println("Downloading the links in " + envName);
         Files.createDirectories(targetDir);
         for (String url : csv.split(",")) {
             url = url.strip();
             if (url.isEmpty()) continue;
-            System.out.println("Downloading from " + url);
+            System.out.println("Downloading from " + printableUrl(url));
             Path tmp = Files.createTempFile("bl-dl-", ".zip");
             try {
                 download(url, tmp);
-                System.out.println("Extracting contents of " + fileName(url));
+                System.out.println("Extracting contents of " + fileName(printableUrl(url)));
                 unzip(tmp, targetDir);
             } catch (Exception ex) {
-                System.out.println("Problem with download/extract from " + url + ": " + ex);
+                System.out.println("Problem with download/extract from " + printableUrl(url) + ": " + ex);
                 ex.printStackTrace();
             } finally {
                 Files.deleteIfExists(tmp);
@@ -268,7 +270,7 @@ public final class BridgeLinkBootstrap {
             System.out.println("KEYSTORE_DOWNLOAD is not set. Skipping keystore download.");
             return;
         }
-        System.out.println("Downloading keystore from: " + url);
+        System.out.println("Downloading keystore from: " + printableUrl(url));
         download(url, KEYSTORE_FILE);
         System.out.println("Keystore successfully downloaded to: " + KEYSTORE_FILE);
     }
@@ -542,14 +544,20 @@ public final class BridgeLinkBootstrap {
                 .connectTimeout(java.time.Duration.ofSeconds(30));   // fail fast on an unreachable host
         if (ALLOW_INSECURE) cb.sslContext(insecureSslContext());
         HttpClient client = cb.build();
-        HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-                .timeout(java.time.Duration.ofMinutes(10))           // bound a stalled transfer
-                .GET().build();
+        HttpRequest req;
+        try {
+            req = HttpRequest.newBuilder(URI.create(url))
+                    .timeout(java.time.Duration.ofMinutes(10))       // bound a stalled transfer
+                    .GET().build();
+        } catch (IllegalArgumentException e) {
+            // Its message holds the whole link, so it is neither printed nor kept as the cause.
+            throw new IOException("not a valid URL: " + printableUrl(url));
+        }
         HttpResponse<Path> resp = client.send(req, HttpResponse.BodyHandlers.ofFile(
                 target, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
                 StandardOpenOption.TRUNCATE_EXISTING));
         if (resp.statusCode() / 100 != 2) {
-            throw new IOException("HTTP " + resp.statusCode() + " downloading " + url);
+            throw new IOException("HTTP " + resp.statusCode() + " downloading " + printableUrl(url));
         }
     }
 
@@ -602,6 +610,27 @@ public final class BridgeLinkBootstrap {
         int slash = u.lastIndexOf('/');
         return slash >= 0 ? u.substring(slash + 1) : u;
     }
+
+    /**
+     * A download link as the log may show it: without its query string, fragment and user part, which
+     * can hold a signature or a password. Not parsed as a URL, so a malformed link is trimmed too.
+     * scripts/entrypoint.sh has the same in printable_url.
+     */
+    static String printableUrl(String url) {
+        Matcher link = LINK.matcher(url);
+        link.matches();   // always: every part may be empty
+        String scheme = link.group(1) == null ? "" : link.group(1);
+        String host = link.group(2);
+        // A raw / ? or # in a password ends the host early, so nothing here is sure to be the host.
+        if ((host.contains(":") || host.contains("@")) && url.indexOf('@', link.end(2)) >= 0) {
+            return scheme + "(hidden)";
+        }
+        return scheme + host.substring(host.lastIndexOf('@') + 1) + link.group(3);
+    }
+
+    /** Scheme, host with any user part, and path; then the query string and fragment. */
+    private static final Pattern LINK =
+            Pattern.compile("([^:/?#@]*://)?+([^/?#]*)([^?#]*).*", Pattern.DOTALL);
 
     static SSLContext insecureSslContext() throws Exception {
         TrustManager[] trustAll = { new X509TrustManager() {

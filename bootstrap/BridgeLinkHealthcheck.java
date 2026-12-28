@@ -190,7 +190,7 @@ public final class BridgeLinkHealthcheck {
             // the next run polls /status again. Say so rather than failing silently.
             System.out.println("note: could not write " + READY_MARKER + " (" + e + ") — will keep"
                     + " polling " + STATUS_PATH + ", which leaks a thread per call during a database"
-                    + " outage (IRT-2018)");
+                    + " outage");
         }
     }
 
