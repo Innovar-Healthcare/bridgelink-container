@@ -522,6 +522,29 @@ tests:
             exp_annotations:
               summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 on 10.0.0.11:9140 is no longer started
 
+  # Stopped at 31 minutes, and the only pod is replaced from 34 to 36, before the alert's 5-minute wait
+  # is over. The wait starts again at the new pod's first reading, so it fires at 41, not at 36.
+  - name: a channel whose only pod is replaced soon after it was stopped fires after a new wait
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{instance="10.0.0.11:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x30 0x2 stale'
+      - series: 'bridgelink_channel_state{instance="10.0.0.21:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '_x36 0x30'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000001
+            exp_annotations:
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 in bl-bridgelink-metrics is not started on any server
+
   # Undeployed channels. A server stops reporting a channel once it is undeployed, so its series end.
   #
   # Stopped at 31 minutes and undeployed 4 minutes later, before the alert's 5-minute wait is over. The

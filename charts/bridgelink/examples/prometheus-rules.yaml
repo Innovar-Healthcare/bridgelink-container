@@ -36,12 +36,16 @@ groups:
       # The rule has two parts, joined by `or`, and one stop gives one alert:
       #   - The channel is started on no server of the job, though one had it started. This part
       #     does not use `instance`, so it keeps firing when every pod is replaced and each gets a
-      #     new address. Its alert names no server. It takes each address's newest reading of the
-      #     last 5m, which bridges the minute or two while a single server has no pod. Once no
-      #     server reports the channel, that old reading only keeps an alert that is already
-      #     firing, which the ALERTS line checks, so undeploying a stopped channel does not raise
-      #     one. A firing alert ends up to 5m after its channel is undeployed, or after a longer
-      #     gap with no readings. If you rename this alert, rename it in the ALERTS line too.
+      #     new address. Its alert names no server.
+      #     It takes each address's newest reading of the last 5m, which carries a firing alert over
+      #     the minute or two while a single server has no pod. The ALERTS line, this alert's own
+      #     state, keeps such an old reading from starting an alert, so undeploying a stopped channel
+      #     does not raise one. Two things follow. If no server can be read during the `for` wait, as
+      #     when the only pod is replaced or a scrape fails, the wait starts again. A firing alert ends
+      #     up to 5m after its channel is undeployed, or after a longer gap with no readings.
+      #     If you rename this alert, rename it in the ALERTS line too. If something other than
+      #     Prometheus runs these rules, its queries must be able to read ALERTS, or a firing alert
+      #     resolves when the only pod is replaced.
       #   - The channel is stopped on one server while others run it. This is tracked by address,
       #     so the alert names that server, and ends when its pod is replaced.
       # When a channel stopped on one server stops on the rest, the alert naming that server
