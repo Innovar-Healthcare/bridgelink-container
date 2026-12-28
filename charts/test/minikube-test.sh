@@ -24,6 +24,9 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 WORK="$(mktemp -d)"
 # Not "minikube": a user may run Minikube under any profile name, and that name is the context's.
 PROFILE="bl-test-profile"
+# Real Minikube prints "* " before the profile name when its output is not a color terminal, as in the
+# script. With MINIKUBE_IN_STYLE=true, or in Windows Terminal, it prints the name alone.
+PROFILE_MARK="* "
 PASS=0 FAIL=0
 
 # ---- helpers ----------------------------------------------------------------------------------
@@ -46,7 +49,7 @@ cat > "$BIN/minikube" <<'STUB'
 #!/usr/bin/env bash
 echo "minikube $*" >> "$CALLS"
 case "$*" in
-  profile*)       echo "$PROFILE" ;;
+  profile*)       echo "$PROFILE_MARK$PROFILE" ;;
   status*)        echo "host: Running" ;;
   "addons list"*) echo "| metallb | $PROFILE | enabled |"; echo "| ingress | $PROFILE | enabled |" ;;
   ip*)            echo "192.0.2.10" ;;
@@ -58,7 +61,8 @@ cat > "$BIN/kubectl" <<'STUB'
 echo "kubectl $*" >> "$CALLS"
 case "$* " in
   "config "*)            # asked whether a context exists
-    [ "$CONTEXT_EXISTS" = 1 ] || { echo "error: context not found" >&2; exit 1; }
+    # Like the real one, it knows a context only by its exact name.
+    [ "$CONTEXT_EXISTS" = 1 ] && [ "${*: -1}" = "$PROFILE" ] || { echo "error: context not found" >&2; exit 1; }
     echo "$PROFILE" ;;
   *" -f - "*)            cat > /dev/null ;;
   *" --dry-run=client "*) echo "kind: Namespace" ;;
@@ -84,8 +88,8 @@ deploy() {
   TREE="$WORK/$name" OUT="$WORK/$name.out" CALLS="$WORK/$name.calls" CODE=0
   if [ ! -d "$TREE" ]; then new_tree "$name"; fi
   : > "$CALLS"
-  env -i HOME="$WORK" PATH="${STUB_PATH:-$BIN}" CALLS="$CALLS" PROFILE="$PROFILE" CONTEXT_EXISTS="$exists" \
-    EXTERNAL_IP_STUB="$address" "$BIN/bash" "$TREE/scripts/deploy-minikube.sh" > "$OUT" 2>&1 < /dev/null || CODE=$?
+  env -i HOME="$WORK" PATH="${STUB_PATH:-$BIN}" CALLS="$CALLS" PROFILE="$PROFILE" PROFILE_MARK="$PROFILE_MARK" \
+    CONTEXT_EXISTS="$exists" EXTERNAL_IP_STUB="$address" "$BIN/bash" "$TREE/scripts/deploy-minikube.sh" > "$OUT" 2>&1 < /dev/null || CODE=$?
 }
 new_tree() {
   mkdir -p "$WORK/$1/scripts" "$WORK/$1/charts"
@@ -97,24 +101,32 @@ new_tree() {
 changes() { grep -E '^(kubectl .*\b(apply|create|delete|patch|replace|scale)\b|helm .*\b(install|upgrade|uninstall|delete)\b)' "$CALLS" || true; }
 
 # ---- which cluster ----------------------------------------------------------------------------
+# reached_minikube <case> : the last deploy ran to its end and named the Minikube context in every call
+reached_minikube() {
+  local unnamed
+  if [ "$CODE" = 0 ] && grep -q '^helm .*\bupgrade\b' "$CALLS" && grep -q '^helm .*\buninstall\b' "$CALLS" \
+      && grep -q '^kubectl .*\bdelete\b.*secret/left-from-before' "$CALLS"; then
+    ok "$1: the script ran to its end, and its clean-up and install reached the stand-ins"
+  else
+    bad "$1: the script did not run to its end (exit $CODE), so the next check proves little: $(tail -n 3 "$OUT")"
+  fi
+  # `kubectl config` reads kubectl's own file and reaches no cluster.
+  unnamed="$(grep '^kubectl ' "$CALLS" | grep -v '^kubectl config ' | grep -vE -- "--context[= ]$PROFILE( |\$)" || true)
+$(grep '^helm ' "$CALLS" | grep -vE -- "--kube-context[= ]$PROFILE( |\$)" || true)"
+  unnamed="$(printf '%s\n' "$unnamed" | sed '/^$/d')"
+  if [ -z "$unnamed" ]; then
+    ok "$1: all $(grep -cE '^(kubectl|helm) ' "$CALLS") kubectl and helm calls name the Minikube context"
+  else
+    bad "$1: $(printf '%s\n' "$unnamed" | wc -l | tr -d ' ') calls go to whatever cluster kubectl points at, among them:"
+    printf '%s\n' "$unnamed" | grep -E 'delete|uninstall|upgrade' | head -5 | sed 's/^/      /'
+  fi
+}
+
 info "Every command goes to Minikube's cluster"
 deploy normal
-if [ "$CODE" = 0 ] && grep -q '^helm .*\bupgrade\b' "$CALLS" && grep -q '^helm .*\buninstall\b' "$CALLS" \
-    && grep -q '^kubectl .*\bdelete\b.*secret/left-from-before' "$CALLS"; then
-  ok "the script ran to its end, and its clean-up and install reached the stand-ins"
-else
-  bad "the script did not run to its end (exit $CODE), so the checks below prove little: $(tail -n 3 "$OUT")"
-fi
-# `kubectl config` reads kubectl's own file and reaches no cluster.
-unnamed="$(grep '^kubectl ' "$CALLS" | grep -v '^kubectl config ' | grep -vE -- "--context[= ]$PROFILE( |\$)" || true)
-$(grep '^helm ' "$CALLS" | grep -vE -- "--kube-context[= ]$PROFILE( |\$)" || true)"
-unnamed="$(printf '%s\n' "$unnamed" | sed '/^$/d')"
-if [ -z "$unnamed" ]; then
-  ok "all $(grep -cE '^(kubectl|helm) ' "$CALLS") kubectl and helm calls name the Minikube context"
-else
-  bad "$(printf '%s\n' "$unnamed" | wc -l | tr -d ' ') calls go to whatever cluster kubectl points at, among them:"
-  printf '%s\n' "$unnamed" | grep -E 'delete|uninstall|upgrade' | head -5 | sed 's/^/      /'
-fi
+reached_minikube "profile name after a star"
+PROFILE_MARK="" deploy no-star
+reached_minikube "profile name alone"
 
 info "The commands it prints go there too"
 deploy no-address 1 ""
