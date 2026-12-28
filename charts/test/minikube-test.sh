@@ -118,7 +118,7 @@ fi
 
 info "The commands it prints go there too"
 deploy no-address 1 ""
-printed="$(grep 'kubectl port-forward\|kubectl .*port-forward' "$OUT" || true)"
+printed="$(grep 'kubectl .*port-forward' "$OUT" || true)"
 if [ -z "$printed" ]; then
   bad "with no load balancer address, the script prints no port-forward command (exit $CODE)"
 elif printf '%s\n' "$printed" | grep -vqE -- "--context[= ]$PROFILE( |\$)"; then
