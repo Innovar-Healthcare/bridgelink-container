@@ -1,6 +1,6 @@
 {{/*
 What only a cluster needs (bridgelink.cluster.enabled): the settings every pod must share, the
-settings refused because they would break it, and the check that stops an unsafe upgrade.
+settings refused because they would break it, and the checks that stop an unsafe upgrade.
 */}}
 
 {{/*
@@ -124,6 +124,30 @@ start one at a time only if a pod is not Ready before its server is, so a cluste
 {{- end }}
 
 {{/*
+The release's BridgeLink pods that have not finished, as JSON: {"names": [<string>...], "single":
+<bool>}. "single" is true when one of them belongs to the one-pod Deployment, not the cluster.
+*/}}
+{{- define "bridgelink.cluster.livePods" -}}
+{{- $selector := include "bridgelink.selectorLabels" . | fromYaml -}}
+{{- $names := list -}}
+{{- $single := false -}}
+{{- range (lookup "v1" "Pod" .Release.Namespace "").items -}}
+{{- $labels := .metadata.labels | default dict -}}
+{{- $ours := not (has (dig "status" "phase" "" .) (list "Succeeded" "Failed")) -}}
+{{- range $key, $value := $selector -}}
+{{- if ne (get $labels $key) $value -}}{{- $ours = false -}}{{- end -}}
+{{- end -}}
+{{- if $ours -}}
+{{- $names = append $names .metadata.name -}}
+{{- range .metadata.ownerReferences -}}
+{{- if eq .kind "ReplicaSet" -}}{{- $single = true -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- dict "names" $names "single" $single | toJson -}}
+{{- end }}
+
+{{/*
 Fails an upgrade that would run two engines of different versions, or the old single pod beside the
 cluster, on one database. A StatefulSet replaces pods one by one, so with a new image both versions
 would run at once, and turning the cluster on starts it while the Deployment's pod still runs.
@@ -134,32 +158,100 @@ StatefulSet's and not with the pods', which an admission webhook may have rewrit
 */}}
 {{- define "bridgelink.cluster.guardUpgrade" -}}
 {{- if gt (int .Values.bridgelink.replicaCount) 0 -}}
-{{- $selector := include "bridgelink.selectorLabels" . | fromYaml -}}
-{{- $running := list -}}
-{{- $single := false -}}
-{{- range (lookup "v1" "Pod" .Release.Namespace "").items -}}
-{{- $labels := .metadata.labels | default dict -}}
-{{- $ours := not (has (dig "status" "phase" "" .) (list "Succeeded" "Failed")) -}}
-{{- range $key, $value := $selector -}}
-{{- if ne (get $labels $key) $value -}}{{- $ours = false -}}{{- end -}}
-{{- end -}}
-{{- if $ours -}}
-{{- $running = append $running .metadata.name -}}
-{{- range .metadata.ownerReferences -}}
-{{- if eq .kind "ReplicaSet" -}}{{- $single = true -}}{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- $how := printf "First upgrade with bridgelink.replicaCount=0 and every other setting as it is now, wait until these pods are gone, then run this upgrade again: %s. See \"Running a cluster\" in the chart README." (join ", " $running) -}}
-{{- if $single -}}
+{{- $pods := include "bridgelink.cluster.livePods" . | fromJson -}}
+{{- $how := printf "First upgrade with bridgelink.replicaCount=0 and every other setting as it is now, wait until these pods are gone, then run this upgrade again: %s. See \"Running a cluster\" in the chart README." (join ", " $pods.names) -}}
+{{- if $pods.single -}}
 {{- fail (printf "the release's single BridgeLink pod is still running, and it must not run beside the cluster on one database. %s" $how) -}}
 {{- end -}}
-{{- if $running -}}
+{{- if $pods.names -}}
 {{- $new := include "bridgelink.image" . -}}
 {{- $live := lookup "apps/v1" "StatefulSet" .Release.Namespace (printf "%s-bl" (include "bridgelink.fullname" .)) -}}
 {{- range dig "spec" "template" "spec" "containers" list $live -}}
 {{- if and (eq .name $.Chart.Name) (ne .image $new) -}}
 {{- fail (printf "this upgrade changes the BridgeLink image from %s to %s while pods are running, and two versions must not run on one database. %s" .image $new $how) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The last SERVER_ID entry in a list of container variables, as JSON, or {} when there is none. The
+last of two entries with one name is the one Kubernetes uses.
+*/}}
+{{- define "bridgelink.cluster.serverIdEntry" -}}
+{{- $found := dict -}}
+{{- range . -}}
+{{- if eq .name "SERVER_ID" -}}{{- $found = . -}}{{- end -}}
+{{- end -}}
+{{- toJson $found -}}
+{{- end }}
+
+{{/*
+The server ID a SERVER_ID entry gives, read from its Secret or ConfigMap when it names one. Renders
+nothing when it cannot be read. Takes (list $ <entry>).
+*/}}
+{{- define "bridgelink.cluster.resolveServerId" -}}
+{{- $namespace := (index . 0).Release.Namespace -}}
+{{- $entry := index . 1 -}}
+{{- $from := $entry.valueFrom | default dict -}}
+{{- if $from.secretKeyRef -}}
+{{- dig "data" $from.secretKeyRef.key "" (lookup "v1" "Secret" $namespace $from.secretKeyRef.name) | b64dec | trim -}}
+{{- else if $from.configMapKeyRef -}}
+{{- dig "data" $from.configMapKeyRef.key "" (lookup "v1" "ConfigMap" $namespace $from.configMapKeyRef.name) | trim -}}
+{{- else -}}
+{{- include "bridgelink.envString" $entry.value | trim -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Fails an upgrade that would change a cluster's server ID by mistake: always when the values give no
+ID, since the chart would then use the old shared one, and while pods run when they give another.
+Turning the cluster on or off is covered too. A release that is one pod before and after is not:
+bridgelink.serverId has always let it fall back to the old shared ID.
+
+The Deployment is looked up first, so an upgrade of a one-pod release never reads a StatefulSet,
+which whoever runs it may have no right to do. As in bridgelink.cluster.guardUpgrade, lookup finds
+nothing where there is no cluster to ask.
+*/}}
+{{- define "bridgelink.cluster.guardServerId" -}}
+{{- if .Release.IsUpgrade -}}
+{{- $name := printf "%s-bl" (include "bridgelink.fullname" .) -}}
+{{- $live := lookup "apps/v1" "Deployment" .Release.Namespace $name -}}
+{{- if and $live (not (include "bridgelink.cluster.enabled" .)) -}}
+{{- $live = dict -}}
+{{- else if not $live -}}
+{{- $live = lookup "apps/v1" "StatefulSet" .Release.Namespace $name -}}
+{{- end -}}
+{{- $old := dict -}}
+{{- range dig "spec" "template" "spec" "containers" list $live -}}
+{{- if eq .name $.Chart.Name -}}
+{{- $old = include "bridgelink.cluster.serverIdEntry" .env | fromJson -}}
+{{- end -}}
+{{- end -}}
+{{- $new := include "bridgelink.cluster.serverIdEntry" .Values.bridgelink.extraEnv | fromJson -}}
+{{- if not $new -}}
+{{- $new = dict "name" "SERVER_ID" "value" .Values.bridgelink.environment.SERVER_ID -}}
+{{- end -}}
+{{- /* The same entry gives the same ID, so no Secret has to be read. */ -}}
+{{- if and $old (not (deepEqual $old $new)) -}}
+{{- $oldId := include "bridgelink.cluster.resolveServerId" (list $ $old) -}}
+{{- if not (or $new.valueFrom (trim (include "bridgelink.envString" $new.value))) -}}
+{{- if ne $oldId (include "bridgelink.legacyServerId" .) -}}
+{{- /* An ID kept in a Secret is not printed, only where it is. */ -}}
+{{- $where := $oldId | default "one the chart cannot read" -}}
+{{- range $kind, $ref := pick ($old.valueFrom | default dict) "secretKeyRef" "configMapKeyRef" -}}
+{{- $where = printf "the one in key %q of %s %q" $ref.key (trimSuffix "KeyRef" $kind | title) $ref.name -}}
+{{- end -}}
+{{- fail (printf "this upgrade sets no server ID, which would change the ID this release runs as to %s. BridgeLink licenses and queued messages belong to the ID. Set bridgelink.environment.SERVER_ID, or SERVER_ID in bridgelink.extraEnv, to the ID it has now: %s. See \"Server ID\" in the chart README." (include "bridgelink.legacyServerId" .) $where) -}}
+{{- end -}}
+{{- else -}}
+{{- $newId := include "bridgelink.cluster.resolveServerId" (list $ $new) -}}
+{{- if and $oldId $newId (ne $oldId $newId) -}}
+{{- $pods := include "bridgelink.cluster.livePods" . | fromJson -}}
+{{- if $pods.names -}}
+{{- fail (printf "this upgrade changes the server ID (bridgelink.environment.SERVER_ID, or SERVER_ID in bridgelink.extraEnv) while pods are running, and the pods of a cluster must all run as one ID. If you did not mean to change it, set the ID the release has now. If you did, first upgrade with bridgelink.replicaCount=0 and every other setting as it is now, the server ID included, wait until these pods are gone, then run this upgrade again: %s. See \"Running a cluster\" in the chart README." (join ", " $pods.names)) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
