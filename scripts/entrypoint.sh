@@ -29,7 +29,18 @@ APPDATA_DIR="/opt/bridgelink/appdata"
 # A download link as the log may show it: without its query string, fragment and user part, which can
 # hold a signature or a password. The hardened image's bootstrap has the same in printableUrl.
 printable_url() {
-  sed -E -e 's/[?#].*//' -e 's#^([^:/]*://)?[^/]*@#\1#' <<<"$1"
+  local scheme="" rest="$1" host path
+  if [[ "$1" =~ ^([^:/?#@]*://)(.*)$ ]]; then
+    scheme="${BASH_REMATCH[1]}" rest="${BASH_REMATCH[2]}"
+  fi
+  host="${rest%%[/?#]*}"
+  path="${rest:${#host}}"
+  # A raw / ? or # in a password ends the host early, so nothing here is sure to be the host.
+  if [[ "$host" == *[:@]* && "$path" == *@* ]]; then
+    echo "${scheme}(hidden)"
+  else
+    echo "${scheme}${host##*@}${path%%[?#]*}"
+  fi
 }
 
 # Function to update a property in the file

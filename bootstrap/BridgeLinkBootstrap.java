@@ -40,6 +40,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import javax.net.ssl.SSLContext;
@@ -611,17 +613,24 @@ public final class BridgeLinkBootstrap {
 
     /**
      * A download link as the log may show it: without its query string, fragment and user part, which
-     * can hold a signature or a password. Not parsed, so a malformed link is trimmed too.
+     * can hold a signature or a password. Not parsed as a URL, so a malformed link is trimmed too.
      * scripts/entrypoint.sh has the same in printable_url.
      */
     static String printableUrl(String url) {
-        String u = url.split("[?#]", 2)[0];
-        int scheme = u.indexOf("://");
-        int host = scheme >= 0 ? scheme + 3 : 0;
-        int slash = u.indexOf('/', host);
-        int at = u.lastIndexOf('@', slash >= 0 ? slash : u.length());
-        return at >= host ? u.substring(0, host) + u.substring(at + 1) : u;
+        Matcher link = LINK.matcher(url);
+        link.matches();   // always: every part may be empty
+        String scheme = link.group(1) == null ? "" : link.group(1);
+        String host = link.group(2);
+        // A raw / ? or # in a password ends the host early, so nothing here is sure to be the host.
+        if ((host.contains(":") || host.contains("@")) && url.indexOf('@', link.end(2)) >= 0) {
+            return scheme + "(hidden)";
+        }
+        return scheme + host.substring(host.lastIndexOf('@') + 1) + link.group(3);
     }
+
+    /** Scheme, host with any user part, and path; then the query string and fragment. */
+    private static final Pattern LINK =
+            Pattern.compile("([^:/?#@]*://)?+([^/?#]*)([^?#]*).*", Pattern.DOTALL);
 
     static SSLContext insecureSslContext() throws Exception {
         TrustManager[] trustAll = { new X509TrustManager() {

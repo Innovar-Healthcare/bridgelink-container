@@ -42,7 +42,15 @@ public class BridgeLinkBootstrapUrlTest {
         expect("space in the host",     "https://me:secret@files example/b.zip?s=1", "https://files example/b.zip");
         expect("bad escape",            "https://me:secret@files.example/%zz.zip?s=1", "https://files.example/%zz.zip");
         expect("no scheme",             "me:secret@files.example/b.zip?s=1", "files.example/b.zip");
+        expect("no scheme, one later",  "me:secret@files.example/go/http://x", "files.example/go/http://x");
         expect("empty",                 "", "");
+
+        // A raw / ? or # in the password: the host cannot be told from the password, so neither shows.
+        expect("/ in the password",     "https://me:se/cret@files.example/b.zip", "https://(hidden)");
+        expect("? in the password",     "https://me:se?cret@files.example/b.zip", "https://(hidden)");
+        expect("# in the password",     "https://me:se#cret@files.example/b.zip", "https://(hidden)");
+        expect("@ and / in it",         "https://me:s@e/cret@files.example/b.zip", "https://(hidden)");
+        expect("digits and / in it",    "https://me:12/34@files.example/b.zip", "https://(hidden)");
 
         System.out.printf("  printed link cases: %d passed, %d failed%n", pass, fail);
         System.exit(fail == 0 ? 0 : 1);
