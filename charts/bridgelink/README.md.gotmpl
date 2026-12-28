@@ -432,7 +432,9 @@ pods stop:
 - **A pod waits 10 seconds before it is told to stop**, so new connections go to the other pods before
   it closes its ports. It then has 120 seconds to stop. The wait needs Kubernetes 1.30 or later, on the
   nodes too. Before that there is no wait, and a few new connections can be refused each time a pod
-  stops.
+  stops. The first `helm upgrade` after you move Kubernetes to 1.30 adds the wait, which restarts the
+  pods one at a time. If you render the chart with `helm template`, pass your cluster's version with
+  `--kube-version`: Helm otherwise assumes a recent one, and an older cluster can refuse the result.
 - **A PodDisruptionBudget lets a node drain take one pod at a time.** See
   [Draining a node](#draining-a-node).
 

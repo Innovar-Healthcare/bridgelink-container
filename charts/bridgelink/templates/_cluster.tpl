@@ -221,8 +221,8 @@ ID, since the chart would then use the old shared one, and while pods run when t
 Turning the cluster on or off is covered too. A release that is one pod before and after is not:
 bridgelink.serverId has always let it fall back to the old shared ID.
 
-The Deployment is looked up first, so an upgrade of a one-pod release never reads a StatefulSet,
-which whoever runs it may have no right to do. As in bridgelink.cluster.guardUpgrade, lookup finds
+The Deployment is looked up first, so an upgrade of a one-pod release that has one does not read a
+StatefulSet, which whoever runs it may have no right to do. As in bridgelink.cluster.guardUpgrade, lookup finds
 nothing where there is no cluster to ask.
 */}}
 {{- define "bridgelink.cluster.guardServerId" -}}
