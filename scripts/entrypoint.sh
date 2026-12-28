@@ -26,6 +26,12 @@ CUSTOM_JARS_DIR="/opt/bridgelink/custom-jars"
 S3_CUSTOM_JARS_DIR="/opt/bridgelink/S3_custom-jars"
 APPDATA_DIR="/opt/bridgelink/appdata"
 
+# A download link as the log may show it: without its query string, fragment and user part, which can
+# hold a signature or a password. The hardened image's bootstrap has the same in printableUrl.
+printable_url() {
+  sed -E -e 's/[?#].*//' -e 's#^([^:/]*://)?[^/]*@#\1#' <<<"$1"
+}
+
 # Function to update a property in the file
 update_property() {
   local file=$1
@@ -91,7 +97,7 @@ fi
 
 # Check if CUSTOM_VMOPTIONS environment variable is set and not empty
 if [[ -n "$CUSTOM_VMOPTIONS" ]]; then
-    echo "Downloading custom vmoptions from: $CUSTOM_VMOPTIONS"
+    echo "Downloading custom vmoptions from: $(printable_url "$CUSTOM_VMOPTIONS")"
 
     # Create directory if it doesn't exist
     mkdir -p "$(dirname "$VMOPTIONS_FILE")"
@@ -106,7 +112,7 @@ if [[ -n "$CUSTOM_VMOPTIONS" ]]; then
     if [[ $? -eq 0 ]]; then
         echo "Successfully downloaded and saved to $VMOPTIONS_FILE"
     else
-        echo "Failed to download the vmoptions from $CUSTOM_VMOPTIONS"
+        echo "Failed to download the vmoptions from $(printable_url "$CUSTOM_VMOPTIONS")"
         exit 1
     fi
 else
@@ -115,7 +121,7 @@ fi
 
 # Check if CUSTOM_PROPERTIES environment variable is set and not empty
 if [[ -n "$CUSTOM_PROPERTIES" ]]; then
-    echo "Downloading custom mirth.properties from: $CUSTOM_PROPERTIES"
+    echo "Downloading custom mirth.properties from: $(printable_url "$CUSTOM_PROPERTIES")"
 
     # Create target directory if it doesn't exist
     mkdir -p "$(dirname "$PROPERTIES_FILE")"
@@ -130,7 +136,7 @@ if [[ -n "$CUSTOM_PROPERTIES" ]]; then
     if [[ $? -eq 0 ]]; then
         echo "Successfully downloaded and saved to $PROPERTIES_FILE"
     else
-        echo "Failed to download from $CUSTOM_PROPERTIES"
+        echo "Failed to download from $(printable_url "$CUSTOM_PROPERTIES")"
         exit 1
     fi
 else
@@ -171,7 +177,7 @@ done
 
 # # Download and extract extensions if EXTENSIONS_DOWNLOAD is set
 if [ -n "${EXTENSIONS_DOWNLOAD}" ]; then
-  echo "Downloading extensions from ${EXTENSIONS_DOWNLOAD}"
+  echo "Downloading extensions"
   cd ${EXTENSIONS_DIR}
 
   CURL_OPTS="-sSLf"
@@ -180,21 +186,22 @@ if [ -n "${EXTENSIONS_DOWNLOAD}" ]; then
   # Split URLs by space and iterate over them
   IFS=',' read -r -a urls <<< "${EXTENSIONS_DOWNLOAD}"
   for url in "${urls[@]}"; do
-    echo "Downloading from ${url}"
+    shown=$(printable_url "$url")
+    echo "Downloading from $shown"
     # Extract filename from URL
     filename=$(basename "$url")
-    curl ${CURL_OPTS} "${url}" -o "$filename" || { echo "Problem with extensions download from ${url}"; continue; }
+    curl ${CURL_OPTS} "${url}" -o "$filename" || { echo "Problem with extensions download from $shown"; continue; }
 
-    echo "Extracting contents of $filename"
+    echo "Extracting contents of $(basename "$shown")"
 
-    jar xf "$filename" || { echo "Problem extracting contents of $filename"; continue; }
+    jar xf "$filename" || { echo "Problem extracting contents of $(basename "$shown")"; continue; }
     rm "$filename"
   done
 fi
 
 # Download and extract jars if CUSTOM_JARS_DOWNLOAD is set
 if [ -n "${CUSTOM_JARS_DOWNLOAD}" ]; then
-  echo "Downloading jars from ${CUSTOM_JARS_DOWNLOAD}"
+  echo "Downloading jars"
 
   mkdir -p ${CUSTOM_JARS_DIR}
 
@@ -206,12 +213,13 @@ if [ -n "${CUSTOM_JARS_DOWNLOAD}" ]; then
   # Split URLs by space and iterate over them
   IFS=',' read -r -a urls <<< "${CUSTOM_JARS_DOWNLOAD}"
   for url in "${urls[@]}"; do
-    echo "Downloading from ${url}"
+    shown=$(printable_url "$url")
+    echo "Downloading from $shown"
     # Extract filename from URL
     filename=$(basename "$url")
-    curl ${CURL_OPTS} "${url}" -o "$filename" || { echo "Problem with jars download from ${url}"; continue; }
+    curl ${CURL_OPTS} "${url}" -o "$filename" || { echo "Problem with jars download from $shown"; continue; }
 
-    jar xf "$filename" || { echo "Problem extracting contents of $filename"; continue; }
+    jar xf "$filename" || { echo "Problem extracting contents of $(basename "$shown")"; continue; }
     rm "$filename"
   done
 fi
@@ -231,7 +239,7 @@ if [ -n "$KEYSTORE_DOWNLOAD" ]; then
     # (IRT-2015).
     CURL_OPTS="-sSLf"
     [ "${ALLOW_INSECURE}" = "true" ] && CURL_OPTS="-ksSLf"
-    echo "Downloading keystore from: $KEYSTORE_DOWNLOAD"
+    echo "Downloading keystore from: $(printable_url "$KEYSTORE_DOWNLOAD")"
     curl ${CURL_OPTS} "$KEYSTORE_DOWNLOAD" -o "$KEYSTORE_FILE"
 
     # Check if the download was successful
