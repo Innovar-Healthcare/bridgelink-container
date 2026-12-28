@@ -27,20 +27,32 @@ bridgelink.podTemplate sets them, and bridgelink.cluster.validate refuses any ot
 {{- end }}
 
 {{/*
+The entry for one variable in a list of container variables, as JSON, or {} when there is none. The
+last of two entries with one name is the one Kubernetes uses. Takes (list <entries> "NAME").
+*/}}
+{{- define "bridgelink.cluster.lastEnv" -}}
+{{- $name := index . 1 -}}
+{{- $found := dict -}}
+{{- range index . 0 -}}
+{{- if eq .name $name -}}{{- $found = . -}}{{- end -}}
+{{- end -}}
+{{- toJson $found -}}
+{{- end }}
+
+{{/*
 What the user's values say about one variable, as JSON: {"value": <string>, "extra": <bool>,
 "from": <the kind of valueFrom, or empty>}. Takes (list $ "NAME"). An extraEnv entry beats
-environment, and the last of two entries with one name beats the first, as Kubernetes has it.
+environment.
 */}}
 {{- define "bridgelink.cluster.userEnv" -}}
 {{- $name := index . 1 -}}
 {{- $bl := (index . 0).Values.bridgelink -}}
-{{- $found := dict "value" (include "bridgelink.envString" (get $bl.environment $name)) "extra" false "from" "" -}}
-{{- range $bl.extraEnv -}}
-{{- if eq .name $name -}}
-{{- $found = dict "value" (include "bridgelink.envString" .value) "extra" true "from" (keys (.valueFrom | default dict) | first | default "") -}}
+{{- $extra := include "bridgelink.cluster.lastEnv" (list $bl.extraEnv $name) | fromJson -}}
+{{- if $extra -}}
+{{- dict "value" (include "bridgelink.envString" $extra.value) "extra" true "from" (keys ($extra.valueFrom | default dict) | first | default "") | toJson -}}
+{{- else -}}
+{{- dict "value" (include "bridgelink.envString" (get $bl.environment $name)) "extra" false "from" "" | toJson -}}
 {{- end -}}
-{{- end -}}
-{{- toJson $found -}}
 {{- end }}
 
 {{/*
@@ -187,18 +199,6 @@ StatefulSet's and not with the pods', which an admission webhook may have rewrit
 {{- end }}
 
 {{/*
-The last SERVER_ID entry in a list of container variables, as JSON, or {} when there is none. The
-last of two entries with one name is the one Kubernetes uses.
-*/}}
-{{- define "bridgelink.cluster.serverIdEntry" -}}
-{{- $found := dict -}}
-{{- range . -}}
-{{- if eq .name "SERVER_ID" -}}{{- $found = . -}}{{- end -}}
-{{- end -}}
-{{- toJson $found -}}
-{{- end }}
-
-{{/*
 The server ID a SERVER_ID entry gives, read from its Secret or ConfigMap when it names one. Renders
 nothing when it cannot be read. Takes (list $ <entry>).
 */}}
@@ -237,10 +237,10 @@ nothing where there is no cluster to ask.
 {{- $old := dict -}}
 {{- range dig "spec" "template" "spec" "containers" list $live -}}
 {{- if eq .name $.Chart.Name -}}
-{{- $old = include "bridgelink.cluster.serverIdEntry" .env | fromJson -}}
+{{- $old = include "bridgelink.cluster.lastEnv" (list .env "SERVER_ID") | fromJson -}}
 {{- end -}}
 {{- end -}}
-{{- $new := include "bridgelink.cluster.serverIdEntry" .Values.bridgelink.extraEnv | fromJson -}}
+{{- $new := include "bridgelink.cluster.lastEnv" (list .Values.bridgelink.extraEnv "SERVER_ID") | fromJson -}}
 {{- if not $new -}}
 {{- $new = dict "name" "SERVER_ID" "value" .Values.bridgelink.environment.SERVER_ID -}}
 {{- end -}}
