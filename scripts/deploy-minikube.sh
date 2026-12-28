@@ -32,6 +32,21 @@ if ! command -v helm &> /dev/null; then
     exit 1
 fi
 
+# Check if kubectl is installed
+if ! command -v kubectl &> /dev/null; then
+    echo -e "${RED}Error: kubectl is not installed${NC}"
+    echo "Please install kubectl first: https://kubernetes.io/docs/tasks/tools/"
+    exit 1
+fi
+
+# Checked here, before anything is deleted
+MINIKUBE_VALUES="$PROJECT_ROOT/minikube-values.yaml"
+if [ ! -f "$MINIKUBE_VALUES" ]; then
+    echo -e "${RED}Error: ${MINIKUBE_VALUES} is missing${NC}"
+    echo "Restore minikube-values.yaml from the repository, then run this script again."
+    exit 1
+fi
+
 # Check minikube status and start if not running
 if ! minikube status | grep -q "Running"; then
     echo -e "${YELLOW}Minikube is not running. Starting minikube...${NC}"
@@ -39,6 +54,19 @@ if ! minikube status | grep -q "Running"; then
 else
     echo -e "${GREEN}Minikube is already running${NC}"
 fi
+
+# This script deletes every BridgeLink install in the namespace, so it must only ever reach Minikube,
+# whatever cluster kubectl points at. Minikube names its kubectl context after the active profile.
+MINIKUBE_CONTEXT="$(minikube profile)"
+if ! kubectl config get-contexts "$MINIKUBE_CONTEXT" &> /dev/null; then
+    echo -e "${RED}Error: kubectl has no context named ${MINIKUBE_CONTEXT} for Minikube${NC}"
+    echo "Run 'minikube update-context', then run this script again."
+    exit 1
+fi
+
+# Every kubectl and helm command below goes through these two.
+kubectl() { command kubectl --context "$MINIKUBE_CONTEXT" "$@"; }
+helm() { command helm --kube-context "$MINIKUBE_CONTEXT" "$@"; }
 
 # Initialize MetalLB first
 echo -e "${YELLOW}Configuring MetalLB...${NC}"
@@ -152,39 +180,6 @@ kubectl delete service -n ${NAMESPACE} bridgelink-postgres --ignore-not-found=tr
 echo -e "${YELLOW}Waiting for old pods to terminate...${NC}"
 kubectl wait --for=delete pod -l "app.kubernetes.io/name=bridgelink" -n bridgelink --timeout=60s || true
 
-# Check for existing minikube-values.yaml
-MINIKUBE_VALUES="$PROJECT_ROOT/minikube-values.yaml"
-if [ ! -f "$MINIKUBE_VALUES" ]; then
-    echo -e "${YELLOW}Creating default minikube-values.yaml...${NC}"
-    # Create values file for minikube
-    cat > "$MINIKUBE_VALUES" << EOL
-bridgelink:
-  service:
-    type: LoadBalancer
-  resources:
-    requests:
-      cpu: 500m
-      memory: 512Mi
-    limits:
-      cpu: 1000m
-      memory: 1Gi
-
-postgres:
-  persistence:
-    enabled: true
-    size: 1Gi
-  resources:
-    requests:
-      cpu: 200m
-      memory: 256Mi
-    limits:
-      cpu: 500m
-      memory: 512Mi
-EOL
-else
-    echo -e "${GREEN}Using existing minikube-values.yaml${NC}"
-fi
-
 # The chart requires a server ID on a new install. Every run here is a new release in a cleaned
 # namespace, so a new ID each run is right. Set SERVER_ID to reuse one; it overrides any ID in the
 # values file.
@@ -233,8 +228,8 @@ if [ ! -z "$EXTERNAL_IP" ]; then
     echo -e "HTTPS: ${GREEN}https://$EXTERNAL_IP:8443${NC}"
 else
     echo -e "\n${YELLOW}External IP not yet assigned. You can still access BridgeLink using port-forward:${NC}"
-    echo -e "HTTP:  ${YELLOW}kubectl port-forward svc/${RELEASE_NAME}-bl -n ${NAMESPACE} 8080:8080${NC}"
-    echo -e "HTTPS: ${YELLOW}kubectl port-forward svc/${RELEASE_NAME}-bl -n ${NAMESPACE} 8443:8443${NC}"
+    echo -e "HTTP:  ${YELLOW}kubectl --context ${MINIKUBE_CONTEXT} port-forward svc/${RELEASE_NAME}-bl -n ${NAMESPACE} 8080:8080${NC}"
+    echo -e "HTTPS: ${YELLOW}kubectl --context ${MINIKUBE_CONTEXT} port-forward svc/${RELEASE_NAME}-bl -n ${NAMESPACE} 8443:8443${NC}"
     echo -e "\nThen access at:"
     echo -e "HTTP:  ${GREEN}http://localhost:8080${NC}"
     echo -e "HTTPS: ${GREEN}https://localhost:8443${NC}"
