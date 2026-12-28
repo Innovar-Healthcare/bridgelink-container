@@ -1,11 +1,4 @@
 /*
- * HANDOFF: this is test/BridgeLinkBootstrapUrlTest.java, a new test. Rename it to that and delete this
- * comment. Rename test/image-test.sh.ai-lab-handoff with it, which compiles and runs it.
- * Covers: a printed download link has no query, fragment or user part, a malformed link included.
- * Needs: static String printableUrl(String url) on BridgeLinkBootstrap, which does not exist yet, so
- * this does not compile until it does. It must not parse the link: java.net.URI refuses a malformed one.
- */
-/*
  * Table-driven unit test for BridgeLinkBootstrap.printableUrl, which trims a download link before it
  * is printed. A private link carries a password before the host or a signature in its query string,
  * and a container log is read by more people than the link was given to.

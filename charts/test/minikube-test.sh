@@ -1,14 +1,3 @@
-# HANDOFF: this is charts/test/minikube-test.sh, a new test. Rename it to that and delete this comment,
-# which ends at the shebang line. A CI step in .github/workflows/chart.yml has to run it.
-# Covers: the Minikube script touches only Minikube's cluster, and stops before any change without its
-# context; one Minikube values file, used by the script.
-# Needs, in scripts/deploy-minikube.sh: the context from `minikube profile`, checked with
-# `kubectl config get-contexts`; --context and --kube-context on every call, and --context on the
-# printed port-forward commands; "kubectl is not installed" as the message when it is missing; and a
-# stop that names minikube-values.yaml when that is missing. Also: scripts/minikube-values.yaml
-# deleted, and its SERVER_ID comment in the minikube-values.yaml that stays.
-# Why a handoff: the gate that wrote it may change kind-test.sh and lib/ only under charts/test/. It runs
-# as it is: on main it fails, and it passed against a sketch of the plan.
 #!/usr/bin/env bash
 #
 # Checks what scripts/deploy-minikube.sh does, without a Minikube. The script deletes every BridgeLink

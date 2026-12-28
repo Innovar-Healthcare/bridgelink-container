@@ -352,7 +352,7 @@ docker network create "$NET" >/dev/null
 # Guards the one piece of real logic in the probe. Skipped rather than failed where there is no JDK
 # on the host: this suite's contract is to test an image, and a missing host javac is not an image
 # defect. CI runners have one.
-info "0. Healthcheck response parsing and messages (unit)"
+info "0. Healthcheck responses and messages, and printed download links (unit)"
 if command -v javac >/dev/null && command -v java >/dev/null; then
   if javac -d "$WORK/unit" "$REPO_ROOT/bootstrap/BridgeLinkHealthcheck.java" \
        "$SCRIPT_DIR/BridgeLinkHealthcheckParseTest.java" >"$WORK/javac.log" 2>&1; then
@@ -365,8 +365,18 @@ if command -v javac >/dev/null && command -v java >/dev/null; then
   else
     bad "healthcheck probe did not compile"; cat "$WORK/javac.log"
   fi
+  if javac -d "$WORK/unit" "$REPO_ROOT/bootstrap/BridgeLinkBootstrap.java" \
+       "$SCRIPT_DIR/BridgeLinkBootstrapUrlTest.java" >"$WORK/javac.log" 2>&1; then
+    if java -cp "$WORK/unit" BridgeLinkBootstrapUrlTest; then
+      ok "a printed download link has no password or signature, even when it is malformed"
+    else
+      bad "printed download link unit cases failed (see above)"
+    fi
+  else
+    bad "the bootstrap's link test did not compile"; cat "$WORK/javac.log"
+  fi
 else
-  echo "  SKIP: no host JDK — healthcheck unit cases not run"
+  echo "  SKIP: no host JDK — unit cases not run"
 fi
 
 # ---- 1. Hardening: no shell / no bash in the runtime (DHI only) -------------------------------

@@ -6,6 +6,9 @@
 # nothing else in CI reads them. This checks that:
 #   - the dashboard has every panel it promises, each with a query, imports into any Grafana (no
 #     fixed datasource), and shows channel and connector names with a fallback to their ids;
+#   - every dashboard panel names servers by hostname, so a server keeps its one line when a new pod
+#     gives it a new address, and by address when the plugin sends no hostname. Each panel's own query
+#     is run by `promtool test rules` against made-up servers;
 #   - the rules file passes `promtool check rules` and defines exactly the six alerts;
 #   - `promtool test rules` on charts/test/monitoring/prometheus-rules.test.yaml shows each alert
 #     firing and not firing;
@@ -179,6 +182,148 @@ for title, info_metric in [(t, "bridgelink_channel_info") for t in CHANNEL_PANEL
     else:
         print(f"FAIL: '{title}' does not join {info_metric} with an 'or on' fallback to ids")
 PY
+fi
+
+# ---- the dashboard's queries -------------------------------------------------------------------
+info "Dashboard queries: one line per server"
+if present "$DASHBOARD"; then
+  # promtool runs as the container's own user, so the folder and files it reads are open to it.
+  mkdir "$WORK/queries"
+  py_check "$DASHBOARD" "$WORK/queries" <<'PY'
+import json, re, sys, yaml
+
+dash, out = json.load(open(sys.argv[1], encoding="utf-8")), sys.argv[2]
+
+def panels(items):
+    for p in items or []:
+        yield p
+        yield from panels(p.get("panels"))
+
+panel = {p.get("title"): p for p in panels(dash.get("panels"))}
+
+# ---- legends and the table's columns ----
+by_address, no_server = [], []
+for title, p in panel.items():
+    for t in p.get("targets") or []:
+        if t.get("format") == "table":
+            continue
+        legend = t.get("legendFormat") or ""
+        if "{{instance}}" in legend:
+            by_address.append(title)
+        if "{{server}}" not in legend:
+            no_server.append(title)
+if by_address or no_server:
+    print(f"FAIL: legends that give the address: {', '.join(sorted(set(by_address))) or 'none'}; "
+          f"that do not give the server: {', '.join(sorted(set(no_server))) or 'none'}")
+else:
+    print("PASS: every legend names the server, and none its address")
+columns = {}
+for t in (panel.get("Channel state") or {}).get("transformations") or []:
+    if t.get("id") == "organize":
+        columns = (t.get("options") or {}).get("indexByName") or {}
+        hidden = [c for c, off in ((t.get("options") or {}).get("excludeByName") or {}).items() if off]
+        columns = {c: i for c, i in columns.items() if c not in hidden}
+if columns.get("state", 99) < columns.get("server", -1) and "instance" in columns:
+    print("PASS: the Channel state table has a server column after the state, and keeps the address")
+else:
+    print(f"FAIL: the Channel state table's columns are {sorted(columns, key=columns.get)}, expected a server column after state, and instance")
+
+# ---- made-up servers ----
+JOB, CHANNEL, CONNECTOR = "bl-bridgelink-metrics", "00000000-0000-0000-0000-000000000001", "1"
+def series(address, info, values, rate, level):
+    """Everything one server reports. rate is messages a minute, level a value to tell servers apart."""
+    base = f'instance="{address}",job="{JOB}"'
+    ch = f'{base},channel_id="{CHANNEL}"'
+    start, last = values
+    def line(value, step=0):  # nothing until start, then a value a minute until last
+        gap = f"_x{start} " if start else ""
+        return f"{gap}{value}+{step}x{last - start}"
+    yield f"bridgelink_server_info{{{base},server_id=\"00000000-0000-0000-0000-000000000000\",version=\"27.3.0\"{info}}}", line(1)
+    yield f"bridgelink_server_status{{{base}}}", line(1)
+    yield f'bridgelink_channel_info{{{ch},channel_name="Example ADT"}}', line(1)
+    yield f'bridgelink_connector_info{{{ch},connector_id="{CONNECTOR}",connector_name="Example out"}}', line(1)
+    yield f'bridgelink_channel_state{{{ch},state="started"}}', line(1)
+    yield f'bridgelink_channel_state{{{ch},state="stopped"}}', line(0)
+    for kind in ("received", "sent", "errored", "filtered"):
+        yield f"bridgelink_channel_messages_{kind}_total{{{ch}}}", line(0, rate)
+    yield f'bridgelink_connector_queue_messages{{{ch},connector_id="{CONNECTOR}"}}', line(level)
+    yield f'bridgelink_database_pool_connections_in_use{{{base},pool="main"}}', line(level)
+    yield f'bridgelink_database_pool_connections_max{{{base},pool="main"}}', line(level)
+    yield f'jvm_memory_used_bytes{{{base},area="heap"}}', line(level)
+    yield f'jvm_memory_max_bytes{{{base},area="heap"}}', line(level)
+
+def host(name):
+    return f',hostname="{name}"'
+
+# For each case: its servers, how many minutes it runs, and, at its end, each server's address, rate
+# and level. The first pod of a cluster is replaced at minute 30 and gets a new address; Prometheus
+# still has the old address for the minutes until it notices, so for a while both report.
+CASES = {
+    "a server keeps its line when its address changes": (
+        [("10.0.0.1:9140", host("bl-0"), (0, 33), 60, 3), ("10.0.0.9:9140", host("bl-0"), (30, 60), 60, 3),
+         ("10.0.0.2:9140", host("bl-1"), (0, 60), 120, 7)],
+        {"bl-0": ("10.0.0.9:9140", 60, 3), "bl-1": ("10.0.0.2:9140", 120, 7)}),
+    "a server whose hostname is empty is named by its address": (
+        [("10.0.0.1:9140", host(""), (0, 60), 60, 3), ("10.0.0.2:9140", host("bl-1"), (0, 60), 120, 7)],
+        {"10.0.0.1:9140": ("10.0.0.1:9140", 60, 3), "bl-1": ("10.0.0.2:9140", 120, 7)}),
+    "servers whose plugin sends no hostname are named by address": (
+        [("10.0.0.1:9140", "", (0, 60), 60, 3), ("10.0.0.2:9140", "", (0, 60), 120, 7)],
+        {"10.0.0.1:9140": ("10.0.0.1:9140", 60, 3), "10.0.0.2:9140": ("10.0.0.2:9140", 120, 7)}),
+}
+NAMES = {"channel_name": "Example ADT", "connector_name": "Example out", "pool": "main", "version": "27.3.0", "state": "started"}
+RATE = lambda rate, level: rate / 60
+LEVEL = lambda rate, level: level
+ONE = lambda rate, level: 1
+# The labels each panel's lines are told apart by beside the server, and what their value should be.
+WANT = {
+    "Server status": (["version"], ONE),
+    "Channel state": (["instance", "channel_name", "state"], ONE),
+    "Messages received per second": (["channel_name"], RATE),
+    "Messages sent per second": (["channel_name"], RATE),
+    "Messages errored per second": (["channel_name"], RATE),
+    "Messages filtered per second": (["channel_name"], RATE),
+    "Queue depth by connector": (["channel_name", "connector_name"], LEVEL),
+    "Database pool connections in use": (["pool"], LEVEL),
+    "JVM heap used": ([], LEVEL),
+}
+
+written = 0
+for title, (labels, value) in WANT.items():
+    for t in (panel.get(title) or {}).get("targets") or []:
+        # Grafana's variables as it fills them in with every instance selected.
+        expr = str(t.get("expr", "")).replace("$__rate_interval", "5m").replace("$instance", ".*")
+        tests = []
+        for case, (servers, ends) in CASES.items():
+            samples = []
+            for server, (address, rate, level) in ends.items():
+                shown = {"server": server, **{l: address if l == "instance" else NAMES[l] for l in labels}}
+                samples.append({"labels": "{" + ", ".join(f'{k}="{v}"' for k, v in shown.items()) + "}", "value": value(rate, level)})
+            checks = [{"expr": f"sum by ({', '.join(['server'] + labels)}) (\n{expr}\n)", "eval_time": "60m", "exp_samples": samples}]
+            if t.get("format") != "table":
+                # Each different set of labels over the hour is a line of its own on the graph.
+                checks.append({"expr": f"count(count_over_time((\n{expr}\n)[60m:1m]))", "eval_time": "60m",
+                               "exp_samples": [{"labels": "{}", "value": len(ends)}]})
+            tests.append({"name": case, "interval": "1m", "promql_expr_test": checks, "input_series": [
+                {"series": s, "values": v} for a, info, minutes, rate, level in servers for s, v in series(a, info, minutes, rate, level)]})
+        written += 1
+        with open(f"{out}/{written:02d} {title} {t.get('refId', '')}.yaml", "w", encoding="utf-8") as f:
+            yaml.safe_dump({"rule_files": [], "fuzzy_compare": True, "evaluation_interval": "1m", "tests": tests}, f, sort_keys=False)
+if written >= len(WANT):
+    print(f"PASS: read {written} queries from the dashboard's nine panels")
+else:
+    print(f"FAIL: read only {written} queries from the dashboard, expected one or more for each of {len(WANT)} panels")
+PY
+  chmod -R a+rX "$WORK"
+  for q in "$WORK/queries"/*.yaml; do
+    [ -e "$q" ] || continue
+    name="$(basename "$q" .yaml)"
+    if out="$(docker run --rm -v "$WORK/queries:/q:ro" --entrypoint promtool "$PROMTOOL_IMAGE" test rules "/q/$name.yaml" 2>&1)"; then
+      ok "${name#* }: one line per server, by hostname or else by address, with its own values"
+    else
+      bad "${name#* }: its query does not give one line per server:"
+      grep -vE '^ *$|^ *[*|)(]|^Unit Testing' <<< "$out" | head -12 | cut -c1-260 | sed 's/^/      /'
+    fi
+  done
 fi
 
 # ---- the rules --------------------------------------------------------------------------------
@@ -405,10 +550,17 @@ for n, l in enumerate(open(sys.argv[1], encoding="utf-8"), 1):
             bad.append(f"L{n} {name}={value}")
         if name in ("channel_name", "connector_name") and not value.startswith("Example "):
             bad.append(f"L{n} {name}={value}")
+        if name == "hostname" and not value.startswith("example-"):
+            bad.append(f"L{n} {name}={value}")
 if bad:
     print("FAIL: the sample has ids or names that are not placeholders: " + ", ".join(bad))
 else:
-    print("PASS: the sample's server and channel ids and names are placeholders")
+    print("PASS: the sample's server and channel ids, names and hostnames are placeholders")
+text = open(sys.argv[1], encoding="utf-8").read()
+if re.search(r'^bridgelink_server_info\{[^}]*\bhostname="[^"]+"', text, re.M) and re.search(r"^# HELP bridgelink_server_info .*\bhostname\b", text, re.M):
+    print("PASS: the sample's bridgelink_server_info has the hostname the dashboard shows, and its help text says so")
+else:
+    print("FAIL: the sample's bridgelink_server_info has no hostname label, or its help text does not mention it")
 PY
 fi
 
