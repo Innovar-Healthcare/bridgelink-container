@@ -1,6 +1,7 @@
 {{/*
 What only a cluster needs (bridgelink.cluster.enabled): the settings every pod must share, the
-settings refused because they would break it, and the checks that stop an unsafe upgrade.
+settings refused because they would break it, how its pods stop, and the checks that stop an unsafe
+upgrade.
 */}}
 
 {{/*
@@ -121,6 +122,16 @@ start one at a time only if a pod is not Ready before its server is, so a cluste
 {{- define "bridgelink.cluster.defaultProbe" -}}
 {{- $command := list "java" "-XX:TieredStopAtLevel=1" "-XX:+UseSerialGC" "-XX:-UsePerfData" "-Xmx32m" "-cp" "/opt/bridgelink/bootstrap" "BridgeLinkHealthcheck" -}}
 {{- toYaml (merge (dict "exec" (dict "command" $command) "timeoutSeconds" 5) .) -}}
+{{- end }}
+
+{{/*
+How many seconds a cluster's pod keeps running before it is told to stop. A stopping BridgeLink
+closes its ports at once, and Kubernetes takes a moment to stop sending new connections to the pod.
+0 before Kubernetes 1.30, which has no built-in sleep turned on; the hardened image has no shell to
+run one of its own.
+*/}}
+{{- define "bridgelink.cluster.stopWait" -}}
+{{- ternary 10 0 (semverCompare ">=1.30-0" .Capabilities.KubeVersion.Version) -}}
 {{- end }}
 
 {{/*

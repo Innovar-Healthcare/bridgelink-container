@@ -5,6 +5,7 @@ both include it, so the two cannot drift apart.
 {{- define "bridgelink.podTemplate" -}}
 {{- $creds := include "bridgelink.credentials" . | fromJson -}}
 {{- $cluster := include "bridgelink.cluster.enabled" . -}}
+{{- $stopWait := include "bridgelink.cluster.stopWait" . | int -}}
 metadata:
   labels:
     {{- include "bridgelink.selectorLabels" . | nindent 4 }}
@@ -34,7 +35,8 @@ spec:
   {{- if $cluster }}
   # Time for an MLLP or TCP Listener to finish the messages in hand: with message recovery off, one
   # cut short is not sent again. An HTTP Listener does not wait, so its senders must send again.
-  terminationGracePeriodSeconds: 120
+  # The wait before the pod is told to stop (preStop, below) counts towards this, so it is added.
+  terminationGracePeriodSeconds: {{ add 120 $stopWait }}
   {{- end }}
   {{- with .Values.imagePullSecrets }}
   imagePullSecrets:
@@ -205,6 +207,13 @@ spec:
       {{- else if $cluster }}
       readinessProbe:
         {{- include "bridgelink.cluster.defaultProbe" (dict "periodSeconds" 15 "failureThreshold" 3) | nindent 8 }}
+      {{- end }}
+      {{- if and $cluster $stopWait }}
+      # Keeps the ports open while Kubernetes stops sending new connections to this pod.
+      lifecycle:
+        preStop:
+          sleep:
+            seconds: {{ $stopWait }}
       {{- end }}
   volumes:
     {{- if $cluster }}
