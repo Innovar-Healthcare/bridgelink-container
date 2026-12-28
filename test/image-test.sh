@@ -355,17 +355,22 @@ info "0. Healthcheck responses and messages, and printed download links (unit)"
 # which cannot be sourced whole because it starts the server.
 PRINTED_LINKS="$SCRIPT_DIR/printed-links.txt"
 sed -n '/^printable_url() {$/,/^}$/p' "$REPO_ROOT/scripts/entrypoint.sh" > "$WORK/printable-url.sh"
-# shellcheck source=/dev/null # cut out of the entrypoint just above, so there is no file to follow
-. "$WORK/printable-url.sh"
 link_cases=0 link_misses=0
-while IFS='|' read -r label link want; do
-  case "$label" in ''|'#'*) continue ;; esac
-  link_cases=$((link_cases+1))
-  got="$(printable_url "$link")"
-  [ "$got" = "$want" ] && continue
-  link_misses=$((link_misses+1))
-  echo "  FAIL: print $label -> $got (expected $want)"
-done < "$PRINTED_LINKS"
+if [ "$(tail -n 1 "$WORK/printable-url.sh")" = "}" ]; then   # else nothing, or more than the function
+  # shellcheck source=/dev/null # cut out of the entrypoint just above, so there is no file to follow
+  . "$WORK/printable-url.sh"
+  # The -n keeps a last line that has no newline at its end.
+  while IFS='|' read -r label link want || [ -n "$label" ]; do
+    case "$label" in ''|'#'*) continue ;; esac
+    link_cases=$((link_cases+1))
+    got="$(printable_url "$link")"
+    [ "$got" = "$want" ] && continue
+    link_misses=$((link_misses+1))
+    echo "  FAIL: print $label -> $got (expected $want)"
+  done < "$PRINTED_LINKS"
+else
+  echo "  could not take printable_url out of scripts/entrypoint.sh"
+fi
 if [ "$link_cases" -gt 0 ] && [ "$link_misses" = 0 ]; then
   ok "standard image's rule: a printed download link has no password or signature, even when it is malformed ($link_cases cases)"
 else
@@ -391,7 +396,7 @@ if command -v javac >/dev/null && command -v java >/dev/null; then
     if java -cp "$WORK/unit" BridgeLinkBootstrapUrlTest "$PRINTED_LINKS"; then
       ok "hardened image's rule: a printed download link has no password or signature, even when it is malformed"
     else
-      bad "printed download link unit cases failed (see above)"
+      bad "hardened image's rule: printed download link cases failed (see above)"
     fi
   else
     bad "the bootstrap's link test did not compile"; cat "$WORK/javac.log"

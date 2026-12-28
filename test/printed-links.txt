@@ -32,3 +32,5 @@ raw ? in the password|https://me:se?cret@files.example/b.zip|https://(hidden)
 raw # in the password|https://me:se#cret@files.example/b.zip|https://(hidden)
 @ and / in it|https://me:s@e/cret@files.example/b.zip|https://(hidden)
 digits and / in it|https://me:12/34@files.example/b.zip|https://(hidden)
+# A port and an @ in the path look the same as that, so the link is hidden too.
+port, @ in the path|https://files.example:8080/a@b/c.zip|https://(hidden)
