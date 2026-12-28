@@ -306,7 +306,8 @@ servers run as it and may be licensed against it.
 The server ID. Renders nothing when extraEnv supplies SERVER_ID, since that entry replaces the
 chart's. Otherwise an explicit bridgelink.environment.SERVER_ID is always used. An upgrade with no ID keeps the
 legacy ID: Core recovers and sends only queued messages stamped with its own server ID, so changing
-an existing server's ID strands its queue. A new install with no ID fails rather than generating one,
+an existing server's ID strands its queue. For a cluster, bridgelink.cluster.guardServerId refuses
+that upgrade unless the legacy ID is the one it already runs as. A new install with no ID fails rather than generating one,
 because a generated ID would change on every render wherever lookup cannot see the cluster
 (helm template, Argo CD).
 */}}

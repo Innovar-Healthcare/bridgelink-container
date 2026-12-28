@@ -5,7 +5,9 @@
 # it: that BridgeLink becomes ready, that an upgrade never runs two BridgeLink pods at once, that a
 # message stored encrypted stays readable after the pod is replaced (keystore on the claim, then
 # from a Secret, then from one made with keytool before any server ran), that turning the cluster
-# on beside a running pod is refused, and so is a new image while cluster pods exist, that a channel
+# on beside a running pod is refused, and so is a new image while cluster pods exist, that an upgrade
+# never changes a cluster's server ID without being told to, that evicting every cluster pod leaves
+# one ready throughout, that stopping a cluster pod refuses no new connection, that a channel
 # listener on an extra port answers through the listener Service, that the metrics block puts the metrics port on a ClusterIP Service of its own
 # and its settings, the token from a Secret included, reach mirth.properties, that the bundled
 # PostgreSQL really runs the config the chart ships, that no password is ever in a Deployment, that
@@ -68,6 +70,7 @@ h()    { helm --kube-context "kind-$CLUSTER" -n "$NS" "$@"; }
 cleanup() {
   [ -n "${WATCH_PID:-}" ] && kill "$WATCH_PID" 2>/dev/null
   [ -n "${PF_PID:-}" ] && kill "$PF_PID" 2>/dev/null
+  [ -n "${CONN_PID:-}" ] && kill "$CONN_PID" 2>/dev/null
   [ -d "$WORK/from" ] && git -C "$REPO_ROOT" worktree remove --force "$WORK/from" >/dev/null 2>&1
   if [ "$CREATED" = "1" ] && [ "$KEEP_CLUSTER" != "1" ]; then
     kind delete cluster --name "$CLUSTER" >/dev/null 2>&1
@@ -623,15 +626,16 @@ k delete pvc -l app.kubernetes.io/instance=ks --ignore-not-found >/dev/null 2>&1
 info "6c. a new BridgeLink image is refused while cluster pods exist, and accepted once they are gone"
 # Two versions must not run on one database. The tags name images that need not exist: a pod that
 # cannot pull its image still counts, so this needs no ready pod, no database and no real keystore.
-CL_SETS=(--set bridgelink.cluster.enabled=true --set bridgelink.keystore.existingSecret=cl-keystore
-  --set bridgelink.replicaCount=2 --set postgres.enabled=false
-  --set-string bridgelink.environment.MP_DATABASE_URL=jdbc:postgresql://nowhere:5432/none
-  --set-string bridgelink.environment.SERVER_ID=5e6f7a8b-9c0d-4e1f-8a2b-4c5d6e7f8a9b)
-cl_pods() { k get pods -l app=bl,app.kubernetes.io/instance=cl -o name; }
-cl_wait() {   # <some|none>; up to 3 minutes for the release to have pods, or none
+NOWHERE=(--set postgres.enabled=false
+  --set-string bridgelink.environment.MP_DATABASE_URL=jdbc:postgresql://nowhere:5432/none)
+CL_NO_ID=(--set bridgelink.cluster.enabled=true --set bridgelink.keystore.existingSecret=cl-keystore
+  --set bridgelink.replicaCount=2 "${NOWHERE[@]}")
+CL_SETS=("${CL_NO_ID[@]}" --set-string bridgelink.environment.SERVER_ID=5e6f7a8b-9c0d-4e1f-8a2b-4c5d6e7f8a9b)
+cl_pods() { k get pods -l "app=bl,app.kubernetes.io/instance=${1:-cl}" -o name; }   # [release]
+cl_wait() {   # <some|none> [release]; up to 3 minutes for the release to have pods, or none
   local got
   for _ in $(seq 1 90); do
-    got="$(cl_pods)" && { [ "$1" = some ] && [ -n "$got" ] || [ "$1$got" = none ]; } && return 0
+    got="$(cl_pods "${2:-cl}")" && { [ "$1" = some ] && [ -n "$got" ] || [ "$1$got" = none ]; } && return 0
     sleep 2
   done
   return 1
@@ -659,6 +663,202 @@ else
   bad "a cluster release did not install"
 fi
 h uninstall cl --wait --timeout 5m >/dev/null 2>&1
+
+# The same kind of release, whose pods never start: the check reads the workload Helm finds in the
+# cluster, so it needs no running server.
+info "6c. an upgrade that would change a cluster's server ID is refused"
+SID_OWN="6f7a8b9c-0d1e-4f2a-9b3c-5d6e7f8a9b0c" SID_OTHER="7a8b9c0d-1e2f-4a3b-8c4d-6e7f8a9b0c1d"
+TAG_273=(--set-string bridgelink.image.tag=27.3.0)
+sid() { printf '%s' "--set-string=bridgelink.environment.SERVER_ID=$1"; }
+SID_SECRET=(--set-json 'bridgelink.extraEnv=[{"name":"SERVER_ID","valueFrom":{"secretKeyRef":{"name":"sid-own","key":"id"}}}]')
+# The kind of workload a release runs, and where its server ID comes from: the ID, or the Secret's name.
+live_id() {   # <release>
+  k get statefulset,deployment -l "app=bl,app.kubernetes.io/instance=$1" -o jsonpath='{range .items[*]}{.kind}={range .spec.template.spec.containers[0].env[?(@.name=="SERVER_ID")]}{.value}{.valueFrom.secretKeyRef.name}{end}{end}'
+}
+id_refused() {   # <what> <release> <helm args...>; must be refused naming SERVER_ID, changing nothing
+  local what="$1" rel="$2" before after; shift 2
+  before="$(live_id "$rel")"
+  if h upgrade "$rel" "$CHART" "$@" >/dev/null 2>"$WORK/sid.err"; then
+    bad "$what was accepted: $before became $(live_id "$rel")"
+    h rollback "$rel" >/dev/null   # so the cases after this one still start from the right ID
+    return 1
+  fi
+  after="$(live_id "$rel")"
+  if grep -qF "bridgelink.environment.SERVER_ID" "$WORK/sid.err" && [ -n "$before" ] && [ "$after" = "$before" ]; then
+    ok "$what is refused, naming SERVER_ID, and the release keeps $before"
+  else
+    bad "$what failed, but not as expected ($before, then $after): $(head -c 600 "$WORK/sid.err")"
+    return 1
+  fi
+}
+id_accepted() {   # <what> <release> <workload=ID wanted after> <helm args...>
+  local what="$1" rel="$2" want="$3" after; shift 3
+  if ! h upgrade "$rel" "$CHART" "$@" >/dev/null 2>"$WORK/sid.err"; then
+    bad "$what was refused: $(head -c 600 "$WORK/sid.err")"; return 1
+  fi
+  after="$(live_id "$rel")"
+  if [ "$after" = "$want" ]; then ok "$what is accepted ($after)"; else bad "$what left $after, want $want"; fi
+}
+k create secret generic sid-own --from-literal=id="$SID_OWN" >/dev/null
+if h install sid "$CHART" "${CL_NO_ID[@]}" "${TAG_273[@]}" "$(sid "$SID_OWN")" >/dev/null; then
+  cl_wait some sid || bad "the cluster release sid did not create a pod"
+  id_refused "an upgrade that leaves out the server ID" sid "${CL_NO_ID[@]}" "${TAG_273[@]}"
+  id_refused "leaving out the ID while stopping every pod" sid "${CL_NO_ID[@]}" "${TAG_273[@]}" --set bridgelink.replicaCount=0
+  id_refused "leaving out the ID while turning the cluster off" sid "${CL_NO_ID[@]}" "${TAG_273[@]}" \
+    --set bridgelink.cluster.enabled=false --set bridgelink.replicaCount=1
+  cl_wait some sid || bad "release sid has no pod for the next case"
+  id_refused "a different ID while pods exist" sid "${CL_NO_ID[@]}" "${TAG_273[@]}" "$(sid "$SID_OTHER")"
+  id_accepted "moving the same ID into a Secret" sid "StatefulSet=sid-own" "${CL_NO_ID[@]}" "${TAG_273[@]}" "${SID_SECRET[@]}"
+  if id_refused "leaving out an ID that comes from a Secret" sid "${CL_NO_ID[@]}" "${TAG_273[@]}"; then
+    if grep -qiF "$SID_OWN" "$WORK/sid.err"; then bad "the refusal prints the ID it read from a Secret"
+    else ok "the refusal does not print the ID it read from a Secret"; fi
+  fi
+  id_accepted "stopping every pod with the ID unchanged" sid "StatefulSet=sid-own" "${CL_NO_ID[@]}" "${TAG_273[@]}" \
+    "${SID_SECRET[@]}" --set bridgelink.replicaCount=0
+  cl_wait none sid || { bad "the pods of release sid did not go"; cl_pods sid; }
+  id_refused "leaving out the ID after every pod has stopped" sid "${CL_NO_ID[@]}" "${TAG_273[@]}"
+  id_accepted "a different ID after every pod has stopped" sid "StatefulSet=$SID_OTHER" \
+    "${CL_NO_ID[@]}" "${TAG_273[@]}" "$(sid "$SID_OTHER")"
+else
+  bad "the cluster release sid did not install"
+fi
+h uninstall sid --wait --timeout 5m >/dev/null 2>&1
+# The other way in: one pod, stopped as the README says, then turned into a cluster.
+ONE_SETS=("${NOWHERE[@]}" --set bridgelink.persistence.enabled=false --set bridgelink.replicaCount=0)
+if h install one "$CHART" "${ONE_SETS[@]}" "$(sid "$SID_OWN")" >/dev/null; then
+  id_refused "turning one pod into a cluster without its ID" one "${CL_NO_ID[@]}" "${TAG_273[@]}"
+  id_accepted "a one-pod release that leaves out its ID" one "Deployment=$LEGACY_ID" "${ONE_SETS[@]}"
+else
+  bad "the one-pod release one did not install"
+fi
+h uninstall one --wait --timeout 5m >/dev/null 2>&1
+# A cluster whose own ID is the one every release shared before 0.9.0 needs nothing new.
+if h install old "$CHART" "${CL_NO_ID[@]}" "${TAG_273[@]}" "$(sid "$LEGACY_ID")" >/dev/null; then
+  cl_wait some old || bad "the cluster release old did not create a pod"
+  id_accepted "a cluster on the old shared ID that leaves it out" old "StatefulSet=$LEGACY_ID" "${CL_NO_ID[@]}" "${TAG_273[@]}"
+else
+  bad "the cluster release old did not install"
+fi
+h uninstall old --wait --timeout 5m >/dev/null 2>&1
+
+# ---- 6d. evicting and stopping cluster pods ------------------------------------------------------
+info "6d. a cluster keeps a pod ready through evictions, and refuses no connection when a pod stops"
+# What is tested here is the chart's part: the disruption budget, and the wait before a pod is told
+# to stop. So a small web server stands in for BridgeLink, which also lets this run before an image
+# that can run as a cluster is published. It closes its port the moment it is told to stop, the
+# worst case for a new connection. Its tag is not a version, which the chart's image check allows.
+SD_STS="sd-bridgelink-bl" SD_PORT=6661
+SD_SELECTOR="app=bl,app.kubernetes.io/instance=sd"
+docker build -q -t bl-standin:standin - >/dev/null <<EOF || bad "could not build the stand-in image"
+FROM $HELPER_IMAGE
+ENTRYPOINT ["/bin/sh", "-c", "trap 'kill \$!; exit 0' TERM; httpd -f -p $SD_PORT -h /tmp & wait"]
+EOF
+kind load docker-image --name "$CLUSTER" bl-standin:standin >/dev/null 2>&1 || bad "could not load the stand-in image into kind"
+k create secret generic sd-keystore --from-literal=keystore.jks=unused \
+  --from-literal=keystore.storepass=unused --from-literal=keystore.keypass=unused >/dev/null
+cat > "$WORK/standin.yaml" <<EOF
+postgres:
+  enabled: false
+bridgelink:
+  replicaCount: 2
+  cluster: {enabled: true}
+  image: {repository: bl-standin, tag: standin, pullPolicy: Never}
+  keystore: {existingSecret: sd-keystore}
+  environment:
+    SERVER_ID: 8b9c0d1e-2f3a-4b4c-9d5e-7f8a9b0c1d2e
+    MP_DATABASE_URL: jdbc:postgresql://nowhere:5432/none
+  resources:
+    requests: {cpu: 10m, memory: 16Mi}
+  extraPorts: [{name: listen, containerPort: $SD_PORT}]
+  listenerService: {enabled: true}
+  startupProbe: {tcpSocket: {port: $SD_PORT}, periodSeconds: 1, failureThreshold: 60}
+  readinessProbe: {tcpSocket: {port: $SD_PORT}, periodSeconds: 2}
+  livenessProbe: null
+EOF
+sd_uid() { k get pod "$1" -o jsonpath='{.metadata.uid}' 2>/dev/null; }   # <pod>
+# <deletion time>/<Ready status> for each pod, so "/True" is a pod that is ready and not stopping.
+sd_states() { k get pods -l "$SD_SELECTOR" -o jsonpath='{range .items[*]}{.metadata.deletionTimestamp}/{.status.conditions[?(@.type=="Ready")].status} {end}'; }
+sd_replaced() {   # <pod> <old uid>; up to 3 minutes for a new pod of that name to be ready
+  local now
+  for _ in $(seq 1 180); do
+    now="$(k get pod "$1" -o jsonpath='{.metadata.uid}{.metadata.deletionTimestamp}/{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)"
+    case "$now" in "$2"*|"") ;; */True) return 0 ;; esac
+    sleep 1
+  done
+  return 1
+}
+# What kubectl drain sends for each pod. Prints the server's answer; fails when it refuses.
+evict() {   # <pod>
+  printf '{"apiVersion":"policy/v1","kind":"Eviction","metadata":{"name":"%s","namespace":"%s"}}' "$1" "$NS" \
+    | k create --raw "/api/v1/namespaces/$NS/pods/$1/eviction" -f - 2>&1
+}
+if h install sd "$CHART" -f "$WORK/standin.yaml" --wait --timeout 5m >/dev/null; then
+  # The budget is worked out a moment after the pods are ready, and refuses everything until then.
+  k wait --for=jsonpath='{.status.disruptionsAllowed}'=1 "pdb/$SD_STS" --timeout=1m >/dev/null 2>"$WORK/pdb.err" \
+    || bad "no disruption budget that allows one pod at a time: $(head -c 300 "$WORK/pdb.err")"
+  ( while :; do sd_states 2>/dev/null && echo; sleep 0.5; done ) > "$WORK/ready.log" &
+  WATCH_PID=$!
+  UID0="$(sd_uid "$SD_STS-0")" UID1="$(sd_uid "$SD_STS-1")"
+  if OUT="$(evict "$SD_STS-0")"; then ok "the first eviction is accepted"; else bad "the first eviction was refused: $OUT"; fi
+  if OUT="$(evict "$SD_STS-1")"; then
+    bad "the second eviction was accepted at once, with the first pod not back"
+  elif [[ "$OUT" == *TooManyRequests* ]]; then
+    ok "the second eviction is refused while the first pod is not back"
+  else
+    bad "the second eviction failed, but not because of the budget: $OUT"
+  fi
+  # A drain asks again until the eviction is accepted.
+  if [[ "$OUT" == *TooManyRequests* ]]; then
+    DRAINED=""
+    for _ in $(seq 1 90); do
+      if OUT="$(evict "$SD_STS-1")"; then DRAINED=1; break; fi
+      [[ "$OUT" == *TooManyRequests* ]] || break
+      sleep 2
+    done
+    if [ -n "$DRAINED" ]; then ok "the second eviction is accepted later, so a drain finishes"
+    else bad "the second eviction was not accepted within 3 minutes: $OUT"; fi
+  fi
+  if sd_replaced "$SD_STS-0" "$UID0" && sd_replaced "$SD_STS-1" "$UID1"; then ok "both evicted pods came back"
+  else bad "the evicted pods did not both come back"; dump; fi
+  kill "$WATCH_PID" 2>/dev/null; wait "$WATCH_PID" 2>/dev/null; WATCH_PID=""
+  SAMPLES="$(wc -l < "$WORK/ready.log")"
+  MIN="$(awk '{ n = 0; for (i = 1; i <= NF; i++) if ($i == "/True") n++; if (NR == 1 || n < m) m = n } END { print m + 0 }' "$WORK/ready.log")"
+  if [ "$SAMPLES" -ge 5 ] && [ "$MIN" -ge 1 ]; then ok "at least one pod was ready throughout ($SAMPLES samples)"
+  else bad "ready pods fell to $MIN during the evictions ($SAMPLES samples)"; fi
+
+  # New connections to the listener Service, about 40 a second, from another pod. By address, so a
+  # slow DNS answer is not counted as a refusal. The pause keeps the client from running out of ports.
+  SD_IP="$(k get svc sd-bridgelink-listeners -o jsonpath='{.spec.clusterIP}')"
+  k exec pgclient -- sh -c "rm -f /tmp/stop; while [ ! -e /tmp/stop ]; do
+    if nc -z -w 2 $SD_IP $SD_PORT 2>/dev/null; then echo ok; else echo \"refused at \$(date +%T)\"; fi; sleep 0.02
+  done" > "$WORK/conn.log" 2>&1 &
+  CONN_PID=$!
+  for _ in $(seq 1 30); do [ "$(grep -cx ok "$WORK/conn.log")" -ge 20 ] && break; sleep 1; done
+  RESTARTED=1
+  for n in 0 1 0; do   # each time with the other pod ready
+    OLD="$(sd_uid "$SD_STS-$n")"
+    k delete pod "$SD_STS-$n" --wait=false >/dev/null
+    sd_replaced "$SD_STS-$n" "$OLD" || { RESTARTED=0; bad "pod $SD_STS-$n did not come back after it was deleted"; }
+  done
+  UID0="$(sd_uid "$SD_STS-0")" UID1="$(sd_uid "$SD_STS-1")"
+  k rollout restart "statefulset/$SD_STS" >/dev/null
+  for n in 1 0; do   # the order a StatefulSet restarts its pods in
+    if [ "$n" = 1 ]; then OLD="$UID1"; else OLD="$UID0"; fi
+    sd_replaced "$SD_STS-$n" "$OLD" || { RESTARTED=0; bad "the rolling restart did not replace pod $SD_STS-$n"; }
+  done
+  k exec pgclient -- touch /tmp/stop; wait "$CONN_PID"; CONN_PID=""
+  MADE="$(grep -cx ok "$WORK/conn.log")" REFUSED="$(grep -cvx ok "$WORK/conn.log")"
+  if [ "$RESTARTED" = 1 ] && [ "$REFUSED" = 0 ] && [ "$MADE" -ge 200 ]; then
+    ok "no new connection was refused through three pod deletions and a rolling restart ($MADE made)"
+  else
+    bad "$REFUSED new connections refused and $MADE made, through three pod deletions and a rolling restart"
+    grep -vx ok "$WORK/conn.log" | sort | uniq -c | head -10
+  fi
+else
+  bad "the stand-in cluster did not become ready"; dump
+fi
+h uninstall sd --wait --timeout 5m >/dev/null 2>&1
+docker image rm bl-standin:standin >/dev/null 2>&1
 
 # ---- 7. restricted namespace, external database -----------------------------------------------
 info "7. restricted Pod Security Standard, with WebAdmin and an external database standing in for RDS"

@@ -361,7 +361,7 @@ jobs:
           C=(--set bridgelink.cluster.enabled=true --set "$R" --set-string "$TAG" --set "$KS")
           env_() { printf '%s' "--set-string=bridgelink.environment.$1"; }
           extra() { printf '%s' "--set-json=bridgelink.extraEnv=[$1]"; }
-          T() { out="$1"; shift; helm template bl charts/bridgelink $SID "$@" > "/tmp/c-$out.yaml"; }
+          T() { out="$1"; shift; helm template bl charts/bridgelink $SID --kube-version 1.30.1 "$@" > "/tmp/c-$out.yaml"; }
           T two "${C[@]}"
           T metrics "${C[@]}" --set bridgelink.metrics.enabled=true --set bridgelink.metrics.token.existingSecret=m \
             --set bridgelink.metrics.serviceMonitor.enabled=true
@@ -395,7 +395,7 @@ jobs:
           vols = {v['name']: v for v in pod['volumes']}
           assert 'emptyDir' in vols['appdata'], vols['appdata']
           assert vols['keystore']['secret']['secretName'] == 'ks' and len(pod['initContainers']) == 1, 'keystore not from the Secret'
-          assert pod['terminationGracePeriodSeconds'] == 120, pod.get('terminationGracePeriodSeconds')
+          assert pod['terminationGracePeriodSeconds'] == 130, pod.get('terminationGracePeriodSeconds')
           c = pod['containers'][0]
           for p in ('startupProbe', 'readinessProbe'):
               assert 'BridgeLinkHealthcheck' in c[p]['exec']['command'] and c[p]['timeoutSeconds'] >= 5, f'{p}: {c.get(p)}'
@@ -462,6 +462,49 @@ jobs:
             echo "::error::the schema accepted a misspelt key under bridgelink.cluster"; exit 1
           fi
           echo "a Secret server ID, a Secret URL, tags that are not a version and 0 pods are allowed"
+
+      - name: A cluster is drained one pod at a time, and a pod waits before it stops
+        run: |
+          set -euo pipefail
+          R=bridgelink.replicaCount=2 TAG=bridgelink.image.tag=27.3.0 KS=bridgelink.keystore.existingSecret=ks
+          C=(--set bridgelink.cluster.enabled=true --set "$R" --set-string "$TAG" --set "$KS" --set webadmin.enabled=true --set webadmin.acceptLicense=true)
+          helm template bl charts/bridgelink $SID "${C[@]}" --kube-version 1.30.1 > /tmp/w-1.30.yaml
+          helm template bl charts/bridgelink $SID "${C[@]}" --kube-version 1.29.0 > /tmp/w-1.29.yaml
+          helm template bl charts/bridgelink $SID "${C[@]}" --kube-version 1.26.0 > /tmp/w-1.26.yaml
+          helm template bl charts/bridgelink $SID --kube-version 1.30.1 > /tmp/w-one.yaml
+          python3 - <<'PY'
+          import yaml
+          BL, wrong = 'bl-bridgelink-bl', []
+          def load(name):
+              docs = [d for d in yaml.safe_load_all(open(f'/tmp/w-{name}.yaml')) if d]
+              return docs, {(d['kind'], d['metadata']['name']): d for d in docs}
+          def check(what, got, want):
+              if got != want:
+                  wrong.append(f'{what}: got {got!r}, want {want!r}')
+          # The wait counts inside the time to stop, so that time grows by it and a listener keeps 120 seconds.
+          for name, wait, policy in (('1.30', 10, 'AlwaysAllow'), ('1.29', None, 'AlwaysAllow'), ('1.26', None, None)):
+              docs, by = load(name)
+              pod = by['StatefulSet', BL]['spec']['template']['spec']
+              life = pod['containers'][0].get('lifecycle')
+              check(f'{name} wait before stopping', life, {'preStop': {'sleep': {'seconds': wait}}} if wait else None)
+              check(f'{name} time to stop', pod.get('terminationGracePeriodSeconds'), 120 + (wait or 0))
+              budgets = [d for d in docs if d['kind'] == 'PodDisruptionBudget']
+              check(f'{name} budgets', [d['metadata']['name'] for d in budgets], [BL])
+              for b in budgets:
+                  spec = b['spec']
+                  check(f'{name} maxUnavailable', (spec.get('maxUnavailable'), spec.get('minAvailable')), (1, None))
+                  check(f'{name} unhealthy pods', spec.get('unhealthyPodEvictionPolicy'), policy)
+                  picked = [d['metadata']['name'] for d in docs if d['kind'] in ('Deployment', 'StatefulSet')
+                            and spec['selector']['matchLabels'].items() <= d['spec']['template']['metadata']['labels'].items()]
+                  check(f'{name} workloads the budget covers', picked, [BL])
+          docs, by = load('one')
+          check('one pod: budgets', [d['metadata']['name'] for d in docs if d['kind'] == 'PodDisruptionBudget'], [])
+          pod = by['Deployment', BL]['spec']['template']['spec']
+          check('one pod: wait', pod['containers'][0].get('lifecycle'), None)
+          check('one pod: time to stop', pod.get('terminationGracePeriodSeconds'), None)
+          assert not wrong, '\n'.join(wrong)
+          print('a cluster waits 10 seconds before it stops a pod and still gives a listener 120, and is drained one pod at a time')
+          PY
 
       - name: A new install needs a server ID, and an upgrade keeps the old default
         run: |

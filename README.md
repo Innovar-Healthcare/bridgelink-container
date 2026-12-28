@@ -328,8 +328,8 @@ Behavior notes specific to the hardened image:
   and allows up to 110 seconds for queues/DB connections to drain. Docker and Kubernetes still end
   the container at their own limit when that is shorter: 10 seconds by default for Docker, 30 for a
   pod. For queue-heavy deployments give it headroom: `docker stop -t 120`, compose
-  `stop_grace_period: 120s`, or a pod `terminationGracePeriodSeconds: 120`. The Helm chart sets that
-  for a cluster.
+  `stop_grace_period: 120s`, or a pod `terminationGracePeriodSeconds: 120`. The Helm chart gives a
+  cluster's pods that time, after a short wait that lets new connections go to the other pods.
 
 **Test** the images (no-shell [DHI], boot, config/secret/extension injection, Postgres/MySQL, graceful
 shutdown, persistence) with the acceptance suite `test/image-test.sh` — the same suite CI runs on PRs:

@@ -1,6 +1,6 @@
 # bridgelink
 
-![Version: 0.13.1](https://img.shields.io/badge/Version-0.13.1-informational?style=flat-square)
+![Version: 0.14.0](https://img.shields.io/badge/Version-0.14.0-informational?style=flat-square)
 ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square)
 ![AppVersion: 26.9.0](https://img.shields.io/badge/AppVersion-26.9.0-informational?style=flat-square)
 
@@ -41,7 +41,7 @@ SERVER_ID=$(uuidgen | tr '[:upper:]' '[:lower:]')
 echo "$SERVER_ID"
 
 # Install the chart
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.13.1 \
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.0 \
   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID"
 ```
 
@@ -63,7 +63,7 @@ bridgelink:
 ```
 
 ```bash
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.13.1 -f values.yaml
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.0 -f values.yaml
 ```
 
 ### From a checkout
@@ -236,7 +236,7 @@ helm uninstall bridgelink
 > release's BridgeLink service:
 >
 > ```bash
-> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.13.1 \
+> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.0 \
 >   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID" \
 >   --set webadmin.enabled=true --set webadmin.acceptLicense=true
 > ```
@@ -428,8 +428,19 @@ On every pod of a cluster the chart sets:
 | `MP_EXTENSION_PROPERTIES_PROVIDER` | `database` | One set of plugin settings for every pod |
 | `MP_SERVER_MESSAGERECOVERY_ENABLED` | `false` | See [Message recovery](#message-recovery); you can turn it on |
 
-It also gives each pod 120 seconds to stop, and turns on the startup and readiness probes, which you
-can replace but not remove. `bridgelink.persistence` is not used: each pod gets its keystore from the
+It also turns on the startup and readiness probes, which you can replace but not remove, and sets how
+pods stop:
+
+- **A pod waits 10 seconds before it is told to stop**, so new connections go to the other pods before
+  it closes its ports. It then has 120 seconds to stop. The wait needs Kubernetes 1.30 or later, on the
+  nodes too. Before that there is no wait, and a few new connections can be refused each time a pod
+  stops. The first `helm upgrade` after you move Kubernetes to 1.30 adds the wait, which restarts the
+  pods one at a time. If you render the chart with `helm template`, pass your cluster's version with
+  `--kube-version`: Helm otherwise assumes a recent one, and an older cluster can refuse the result.
+- **A PodDisruptionBudget lets a node drain take one pod at a time.** See
+  [Draining a node](#draining-a-node).
+
+`bridgelink.persistence` is not used: each pod gets its keystore from the
 Secret.
 
 The install or upgrade fails, naming the setting, when a value would make a cluster unsafe, for
@@ -444,44 +455,69 @@ StatefulSet's name in a pod label, and a label holds 63 characters.
 Change `bridgelink.replicaCount` and upgrade. New pods start one at a time.
 
 A changed setting, or `kubectl rollout restart statefulset/<fullname>-bl`, replaces the pods one at a
-time while the others keep working. If a new pod never becomes ready, for example because of a wrong
+time while the others keep working and take the new connections. If a new pod never becomes ready, for example because of a wrong
 setting, the update stops there. Correct the setting and upgrade again, then delete the stuck pod:
 Kubernetes does not replace it by itself.
 
 **Not every listener finishes its messages when a pod stops**, whether you scale down, restart or
 upgrade:
 
-- An MLLP or TCP Listener finishes the messages in hand first, if that takes less than about 110 seconds.
+- An MLLP or TCP Listener finishes the messages in hand first, if that takes less than about 110
+  seconds after the 10-second wait.
 - **An HTTP Listener does not wait.** Requests in progress are cut off, and their senders get no answer
   and must send them again. The messages stay unfinished; see [Message recovery](#message-recovery).
 - A Web Service Listener waits one second, then disconnects its senders. BridgeLink may still finish
   those messages, so one that is sent again can arrive twice.
+
+A cloud load balancer that sends straight to pod addresses can take longer than the 10 seconds to stop
+using a pod, so a few of its new connections may still be refused.
+
+### Draining a node
+
+`kubectl drain` evicts the cluster's pods one at a time: it waits until the evicted pod's replacement
+is ready before it evicts the next. So the replacement needs another node with room for it, or the
+drain waits.
+
+If you made a PodDisruptionBudget of your own for these pods, remove it. Kubernetes refuses to evict a
+pod that two budgets match, so the drain would never finish.
 
 ### Stopping every pod before an upgrade
 
 Two BridgeLink versions must never run on one database, and neither must the old single pod beside a
 cluster. So **stop every pod first** when you change the BridgeLink image or turn the cluster on:
 
-1. Upgrade with `bridgelink.replicaCount=0` and every other setting, the image included, as it is now.
+1. Upgrade with `bridgelink.replicaCount=0` and every other setting, the image and the server ID
+   included, as it is now.
 2. Wait until the pods are gone:
    `kubectl get pods -l app=bl,app.kubernetes.io/instance=<release>` lists none.
    A pod that is not ready can hold up the others; delete it with `kubectl delete pod`.
 3. Upgrade again with the new image or `bridgelink.cluster.enabled=true`, and the number of pods you want.
 
-The chart checks this: `helm upgrade` fails and changes nothing while such pods are running. The
-check needs permission to list pods and read StatefulSets in the namespace.
+The chart checks this: `helm upgrade` fails and changes nothing while such pods are running.
+
+**It also checks the server ID** of a cluster, and of a release that turns the cluster on or off:
+
+- An upgrade that sets no server ID is refused, even with every pod stopped, unless the release already
+  runs as the [old shared ID](#server-id).
+- An upgrade that sets a different ID is refused while pods are running. To change the ID on purpose,
+  stop every pod first, with the ID it has now.
+
+The checks need permission to list pods and to read Deployments and StatefulSets in the namespace, and
+to read the Secret or ConfigMap that holds the server ID when you change where the ID comes from. The
+upgrade itself needs permission to manage PodDisruptionBudgets.
 
 **Nothing checks it in these cases, so do the same steps by hand:**
 
 - Argo CD, or any tool that renders the chart with `helm template`
 - `helm rollback` to another BridgeLink version, or to a release from before the cluster
-- turning the cluster off again. The single pod recovers unfinished messages, so starting it beside
+- [turning the cluster off again](#moving-a-cluster-back-to-one-pod). The single pod recovers unfinished messages, so starting it beside
   the cluster's pods would send theirs twice.
 - `helm uninstall` followed by an install, while the old pods are still stopping
 - changing the image in the same upgrade as `bridgelink.replicaCount=0`, then raising the count before
   the old pods are gone
 - changing to another version of the Channel Coordinator plugin
 - a new image pushed under the same tag
+- another server ID put in the same Secret or ConfigMap
 
 ### Moving a one-pod release to a cluster
 
@@ -496,6 +532,38 @@ check needs permission to list pods and read StatefulSets in the namespace.
 
 Keep the server ID. The old `<fullname>-appdata` claim stays in place, unused; keep it until you have
 checked that the cluster reads your encrypted messages.
+
+### Moving a cluster back to one pod
+
+One pod reads which plugins are turned off from its own files, not from the database, unless you tell
+it to. Without the provider setting below, **every plugin you turned off comes back on**.
+
+1. Upgrade with `bridgelink.replicaCount=0` and every other setting as it is now.
+2. Wait until the pods are gone, as in [Stopping every pod](#stopping-every-pod-before-an-upgrade).
+   Nothing checks this for you here.
+3. Upgrade with these values, and every other setting as it is now. The server ID, the keystore Secret
+   and the image are the ones the cluster has:
+
+   ```yaml
+   bridgelink:
+     replicaCount: 1
+     cluster:
+       enabled: false
+     image:
+       tag: 27.3.0
+     keystore:
+       existingSecret: bridgelink-keystore
+     environment:
+       SERVER_ID: "<your server ID>"
+       MP_EXTENSION_PROPERTIES_PROVIDER: database
+   ```
+
+   Keep `MP_EXTENSION_PROPERTIES_PROVIDER` for as long as the release runs.
+4. Check which plugins are turned on.
+
+**Message recovery is on again with one pod**, so messages the cluster left unfinished may be sent, from
+any time it was off. Look for them in the message history before step 3. To keep them unsent, add
+`MP_SERVER_MESSAGERECOVERY_ENABLED: "false"` under `bridgelink.environment`.
 
 ### Without Channel Coordinator
 
@@ -639,7 +707,8 @@ bridgelink:
 
 Before chart 0.9.0, every install shared the default ID `7d760af2-680a-4a19-b9a2-c4685df61ebc`. A
 `helm upgrade` of a release that does not set an ID keeps that one, because the server already runs
-as it. See [Upgrading](#upgrading).
+as it. See [Upgrading](#upgrading). For a cluster running as any other ID, that upgrade is
+[refused](#stopping-every-pod-before-an-upgrade).
 
 ### Running several servers
 
@@ -1141,7 +1210,9 @@ evaluation only; in a restricted namespace, use an external database.
   not pass again. A release installed with `--set bridgelink.environment.SERVER_ID=...` and later
   upgraded without it falls back to the old default ID, and its queued messages are no longer sent.
   Keep the ID in a values file. If it happens, upgrade again with the right ID; the install notes
-  print the ID each upgrade used.
+  print the ID each upgrade used. From chart 0.14.0, a cluster refuses such an upgrade. One that already
+  runs as the wrong ID must [stop every pod](#stopping-every-pod-before-an-upgrade) before it takes the
+  right one back.
 
 **Chart 0.8.0** changes the default Service type:
 
@@ -1231,7 +1302,7 @@ not apply.
 | bridgelink.environment.MP_DATABASE_USERNAME | string | `""` | Database username. Leave empty to use `postgres.credentials.username` with the bundled PostgreSQL. |
 | bridgelink.environment.MP_KEYSTORE_KEYPASS | string | `"bridgelinkKeystore"` | Keystore key password. Stored in the chart's Secret, not the pod spec. Never change it after the first start: the server could no longer open its keystore. |
 | bridgelink.environment.MP_KEYSTORE_STOREPASS | string | `"bridgelinkKeypass"` | Keystore store password. Stored in the chart's Secret, not the pod spec. Never change it after the first start. |
-| bridgelink.environment.SERVER_ID | string | `""` | Server ID, a UUID. Required on a new install: the install fails without it and prints a freshly generated one to use. Record it: BridgeLink licenses are issued against it. Keep it for the life of the server or cluster, since queued messages are recovered only under the ID that stored them. Every pod of a cluster shares it. An upgrade that leaves it empty keeps `7d760af2-680a-4a19-b9a2-c4685df61ebc`, the ID every install shared before chart 0.9.0. See the README's "Server ID" section. |
+| bridgelink.environment.SERVER_ID | string | `""` | Server ID, a UUID. Required on a new install: the install fails without it and prints a freshly generated one to use. Record it: BridgeLink licenses are issued against it. Keep it for the life of the server or cluster, since queued messages are recovered only under the ID that stored them. Every pod of a cluster shares it. An upgrade that leaves it empty keeps `7d760af2-680a-4a19-b9a2-c4685df61ebc`, the ID every install shared before chart 0.9.0. For a cluster running as any other ID, that upgrade is refused. See the README's "Server ID" section. |
 | bridgelink.extraEnv | list | `[]` | Extra environment variables for the BridgeLink container, as Kubernetes EnvVar entries, so `valueFrom` works. An entry here replaces any variable of the same name the chart sets, including `environment`, the database settings and the passwords. For passwords, `credentials.existingSecret` is usually simpler. |
 | bridgelink.extraPorts | list | `[]` | Extra ports for channel listeners (MLLP, HTTP, TCP), declared on the BridgeLink container and added to the BridgeLink Service, or to the listener Service when `listenerService.enabled`. Each entry: `name` (lowercase, at most 15 characters), `containerPort` (the port the channel listens on), and optionally `port` (the Service port, default `containerPort`) and `protocol` (default TCP). Adding, changing or removing an entry changes the pod, so BridgeLink restarts on upgrade. |
 | bridgelink.extraVolumeMounts | list | `[]` | Extra volume mounts for the BridgeLink container. Plugin zips are installed from `/opt/bridgelink/custom-extensions` |
