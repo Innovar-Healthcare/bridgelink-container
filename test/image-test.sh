@@ -348,11 +348,32 @@ fi
 
 docker network create "$NET" >/dev/null
 
-# ---- 0. Unit: healthcheck response parsing (host-side, no container) --------------------------
-# Guards the one piece of real logic in the probe. Skipped rather than failed where there is no JDK
-# on the host: this suite's contract is to test an image, and a missing host javac is not an image
-# defect. CI runners have one.
+# ---- 0. Unit: healthcheck responses and printed links (host-side, no container) ---------------
 info "0. Healthcheck responses and messages, and printed download links (unit)"
+# How a download link is printed is written twice, because the hardened image has no shell. Both run
+# the same table. The standard image's half needs no JDK: it takes the function out of the entrypoint,
+# which cannot be sourced whole because it starts the server.
+PRINTED_LINKS="$SCRIPT_DIR/printed-links.txt"
+sed -n '/^printable_url() {$/,/^}$/p' "$REPO_ROOT/scripts/entrypoint.sh" > "$WORK/printable-url.sh"
+# shellcheck source=/dev/null # cut out of the entrypoint just above, so there is no file to follow
+. "$WORK/printable-url.sh"
+link_cases=0 link_misses=0
+while IFS='|' read -r label link want; do
+  case "$label" in ''|'#'*) continue ;; esac
+  link_cases=$((link_cases+1))
+  got="$(printable_url "$link")"
+  [ "$got" = "$want" ] && continue
+  link_misses=$((link_misses+1))
+  echo "  FAIL: print $label -> $got (expected $want)"
+done < "$PRINTED_LINKS"
+if [ "$link_cases" -gt 0 ] && [ "$link_misses" = 0 ]; then
+  ok "standard image's rule: a printed download link has no password or signature, even when it is malformed ($link_cases cases)"
+else
+  bad "standard image's rule: $link_misses of $link_cases printed download link cases failed (see above)"
+fi
+
+# The Java cases are skipped rather than failed where there is no JDK on the host: this suite's
+# contract is to test an image, and a missing host javac is not an image defect. CI runners have one.
 if command -v javac >/dev/null && command -v java >/dev/null; then
   if javac -d "$WORK/unit" "$REPO_ROOT/bootstrap/BridgeLinkHealthcheck.java" \
        "$SCRIPT_DIR/BridgeLinkHealthcheckParseTest.java" >"$WORK/javac.log" 2>&1; then
@@ -367,8 +388,8 @@ if command -v javac >/dev/null && command -v java >/dev/null; then
   fi
   if javac -d "$WORK/unit" "$REPO_ROOT/bootstrap/BridgeLinkBootstrap.java" \
        "$SCRIPT_DIR/BridgeLinkBootstrapUrlTest.java" >"$WORK/javac.log" 2>&1; then
-    if java -cp "$WORK/unit" BridgeLinkBootstrapUrlTest; then
-      ok "a printed download link has no password or signature, even when it is malformed"
+    if java -cp "$WORK/unit" BridgeLinkBootstrapUrlTest "$PRINTED_LINKS"; then
+      ok "hardened image's rule: a printed download link has no password or signature, even when it is malformed"
     else
       bad "printed download link unit cases failed (see above)"
     fi
@@ -376,7 +397,7 @@ if command -v javac >/dev/null && command -v java >/dev/null; then
     bad "the bootstrap's link test did not compile"; cat "$WORK/javac.log"
   fi
 else
-  echo "  SKIP: no host JDK — unit cases not run"
+  echo "  SKIP: no host JDK — Java unit cases not run"
 fi
 
 # ---- 1. Hardening: no shell / no bash in the runtime (DHI only) -------------------------------

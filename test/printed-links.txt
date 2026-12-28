@@ -1,0 +1,34 @@
+# Download links, and what the container log may show of each. One table for both images: printable_url
+# in scripts/entrypoint.sh (standard) and printableUrl in bootstrap/BridgeLinkBootstrap.java
+# (hardened) must give the same answers. test/image-test.sh runs every line through both.
+#
+# label|link|expected. No field holds a |, and no label starts with #, which marks a comment. Every name
+# and password here is invented.
+
+plain link|https://files.example/a/b.zip|https://files.example/a/b.zip
+port kept|http://files.example:8080/b.zip|http://files.example:8080/b.zip
+query|https://files.example/b.zip?X-Sig=abc&X-Exp=1|https://files.example/b.zip
+fragment|https://files.example/b.zip#token=abc|https://files.example/b.zip
+fragment before query|https://files.example/b.zip#a?b|https://files.example/b.zip
+user and password|https://me:secret@files.example/b.zip|https://files.example/b.zip
+user only|https://token@files.example/b.zip|https://files.example/b.zip
+user, password, query|https://me:secret@files.example:8443/b.zip?s=1|https://files.example:8443/b.zip
+@ in the password|https://me:se@cret@files.example/b.zip|https://files.example/b.zip
+# An @ after the host is part of the path, not a user part.
+@ in the path|https://files.example/a@b/c.zip|https://files.example/a@b/c.zip
+@ in the query|https://files.example/b.zip?to=me@x|https://files.example/b.zip
+no path|https://me:secret@files.example?s=1|https://files.example
+
+# java.net.URI refuses some of these, so trimming must not depend on parsing the link.
+space in the host|https://me:secret@files example/b.zip?s=1|https://files example/b.zip
+bad escape|https://me:secret@files.example/%zz.zip?s=1|https://files.example/%zz.zip
+no scheme|me:secret@files.example/b.zip?s=1|files.example/b.zip
+no scheme, one later|me:secret@files.example/go/http://x|files.example/go/http://x
+empty||
+
+# A raw / ? or # in the password: the host cannot be told from the password, so neither shows.
+raw / in the password|https://me:se/cret@files.example/b.zip|https://(hidden)
+raw ? in the password|https://me:se?cret@files.example/b.zip|https://(hidden)
+raw # in the password|https://me:se#cret@files.example/b.zip|https://(hidden)
+@ and / in it|https://me:s@e/cret@files.example/b.zip|https://(hidden)
+digits and / in it|https://me:12/34@files.example/b.zip|https://(hidden)
