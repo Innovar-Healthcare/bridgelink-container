@@ -522,6 +522,49 @@ tests:
             exp_annotations:
               summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 on 10.0.0.11:9140 is no longer started
 
+  # Undeployed channels. A server stops reporting a channel once it is undeployed, so its series end.
+  #
+  # Stopped at 31 minutes and undeployed 4 minutes later, before the alert's 5-minute wait is over. The
+  # last reading says stopped, but it must not carry the wait to its end.
+  - name: a channel undeployed soon after it was stopped does not fire
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{instance="10.0.0.11:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x30 0x3 stale'
+    alert_rule_test:
+      - eval_time: 36m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+      - eval_time: 37m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+      - eval_time: 38m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+
+  # Stopped long enough to fire, then undeployed at 41 minutes: the alert ends within 5 minutes.
+  - name: a firing alert ends after its channel is undeployed
+    interval: 1m
+    input_series:
+      - series: 'bridgelink_channel_state{instance="10.0.0.11:9140",job="bl-bridgelink-metrics",channel_id="00000000-0000-0000-0000-000000000001",state="started"}'
+        values: '1x30 0x9 stale'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: bl-bridgelink-metrics
+              channel_id: 00000000-0000-0000-0000-000000000001
+            exp_annotations:
+              summary: BridgeLink channel 00000000-0000-0000-0000-000000000001 in bl-bridgelink-metrics is not started on any server
+      - eval_time: 46m
+        alertname: BridgeLinkChannelStopped
+        exp_alerts: []
+
   # ---- BridgeLinkQueueGrowing --------------------------------------------------------------
   # Rising from 0 to 600 over an hour: well above the threshold and higher than before.
   - name: a queue that keeps growing fires

@@ -20,7 +20,7 @@
 #   (<expression>) * on (instance, job, channel_id) group_left (channel_name) max by (instance, job, channel_id, channel_name) (bridgelink_channel_info)
 # Without the parentheses the join binds to the expression's last number and fails to load. The
 # plugin sends names only while its names setting is on; with it off, that join drops the alert.
-# BridgeLinkChannelStopped can name no server, so for it use this join, which leaves `instance` out
+# BridgeLinkChannelStopped can name no server, so for it use this join, which leaves `instance` out,
 # takes one name where servers report different ones, and keeps the name through a pod's replacement:
 #   (<expression>) * on (namespace, job, channel_id) group_left (channel_name) topk by (namespace, job, channel_id) (1, max by (namespace, job, channel_id, channel_name) (last_over_time(bridgelink_channel_info[5m])))  # example value
 groups:
@@ -37,8 +37,11 @@ groups:
       #   - The channel is started on no server of the job, though one had it started. This part
       #     does not use `instance`, so it keeps firing when every pod is replaced and each gets a
       #     new address. Its alert names no server. It takes each address's newest reading of the
-      #     last 5m, which bridges the minute or two while a single server has no pod. After a
-      #     longer gap with no readings it resolves, and waits its `for` again.
+      #     last 5m, which bridges the minute or two while a single server has no pod. Once no
+      #     server reports the channel, that old reading only keeps an alert that is already
+      #     firing, which the ALERTS line checks, so undeploying a stopped channel does not raise
+      #     one. A firing alert ends up to 5m after its channel is undeployed, or after a longer
+      #     gap with no readings. If you rename this alert, rename it in the ALERTS line too.
       #   - The channel is stopped on one server while others run it. This is tracked by address,
       #     so the alert names that server, and ends when its pod is replaced.
       # When a channel stopped on one server stops on the rest, the alert naming that server
@@ -69,6 +72,12 @@ groups:
         expr: |
           (
             max by (namespace, job, channel_id) (last_over_time(bridgelink_channel_state{state="started"}[5m])) == 0  # example value
+            and on (namespace, job, channel_id)
+            (
+              bridgelink_channel_state{state="started"}
+              or on (namespace, job, channel_id)
+              ALERTS{alertname="BridgeLinkChannelStopped", alertstate="firing", instance=""}
+            )
             and on (namespace, job, channel_id)
             max by (namespace, job, channel_id) (max_over_time(bridgelink_channel_state{state="started"}[1d])) == 1  # example value
             unless on (namespace, job, channel_id)
