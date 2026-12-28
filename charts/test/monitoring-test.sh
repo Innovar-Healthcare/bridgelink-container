@@ -305,6 +305,12 @@ for title, (labels, value) in WANT.items():
                                "exp_samples": [{"labels": "{}", "value": len(ends)}]})
             tests.append({"name": case, "interval": "1m", "promql_expr_test": checks, "input_series": [
                 {"series": s, "values": v} for a, info, minutes, rate, level in servers for s, v in series(a, info, minutes, rate, level)]})
+        # One release name in two namespaces gives two servers the same job and hostname.
+        tests.append({"name": "servers of the same name in two namespaces keep their own lines", "interval": "1m",
+            "promql_expr_test": [{"expr": f"count(\n{expr}\n)", "eval_time": "60m", "exp_samples": [{"labels": "{}", "value": 2}]}],
+            "input_series": [{"series": s.replace("{", f'{{namespace="{ns}",', 1), "values": v}
+                             for ns, a in (("dev", "10.0.0.1:9140"), ("prod", "10.0.0.2:9140"))
+                             for s, v in series(a, host("bl-0"), (0, 60), 60, 3)]})
         written += 1
         with open(f"{out}/{written:02d} {title} {t.get('refId', '')}.yaml", "w", encoding="utf-8") as f:
             yaml.safe_dump({"rule_files": [], "fuzzy_compare": True, "evaluation_interval": "1m", "tests": tests}, f, sort_keys=False)
