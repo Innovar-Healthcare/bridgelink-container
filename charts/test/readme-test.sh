@@ -11,6 +11,8 @@
 #     so a name that is right for one release name only cannot come back;
 #   - the steps for a new cluster, under "Setting one up", make every Secret and key that the pods
 #     read with the values those steps give, so the pods can start;
+#   - the values under "Moving a cluster back to one pod" give one pod that keeps reading its plugin
+#     settings from the database, with the cluster's server ID, keystore and image;
 #   - the README in the packaged chart links the EKS example values file with a full URL, since a
 #     relative link leads nowhere outside GitHub;
 #   - no file this check covers carries an internal tracker key.
@@ -262,6 +264,67 @@ else:
 PY
     else
       bad "helm template fails with the values in 'Setting one up': $(cat "$WORK/new-cluster.err")"
+    fi
+  fi
+fi
+
+# ---- the steps back to one pod ----------------------------------------------------------------
+info "The steps back to one pod"
+if present "$README" && [ -f "$WORK/new-cluster-values.yaml" ] && [ -s "$WORK/new-cluster.yaml" ]; then
+  py_check "$README" "$WORK/one-pod-values.yaml" <<'PY'
+import re, sys, textwrap
+
+text = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"^### Moving a cluster back to one pod\n(.*?)^##+ ", text, re.S | re.M)
+if not m:
+    print("FAIL: no '### Moving a cluster back to one pod' section")
+    sys.exit(0)
+values = [textwrap.dedent(b) for b in re.findall(r"^ *```yaml\n(.*?)^ *```", m.group(1), re.S | re.M)]
+if len(values) != 1:
+    print(f"FAIL: 'Moving a cluster back to one pod' has {len(values)} yaml blocks, expected the one with its values")
+    sys.exit(0)
+open(sys.argv[2], "w", encoding="utf-8").write(values[0])
+print("PASS: 'Moving a cluster back to one pod' gives its values")
+PY
+
+  if [ -f "$WORK/one-pod-values.yaml" ]; then
+    # Over the values the cluster was set up with, as someone following both sections has them.
+    if helm template bridgelink "$CHART" -f "$WORK/new-cluster-values.yaml" -f "$WORK/one-pod-values.yaml" \
+        > "$WORK/one-pod.yaml" 2> "$WORK/one-pod.err"; then
+      py_check "$WORK/new-cluster.yaml" "$WORK/one-pod.yaml" <<'PY'
+import sys, yaml
+
+def workloads(path):
+    docs = [d for d in yaml.safe_load_all(open(path, encoding="utf-8")) if d]
+    return [d for d in docs if d["kind"] in ("Deployment", "StatefulSet") and d["metadata"]["name"] == "bridgelink-bl"]
+
+def settings(workload):
+    spec = workload["spec"]["template"]["spec"]
+    env = {e["name"]: e.get("value", e.get("valueFrom")) for e in spec["containers"][0]["env"]}
+    keystore = [v["secret"]["secretName"] for v in spec["volumes"] if v["name"] == "keystore"]
+    return env, {"server ID": env.get("SERVER_ID"), "keystore Secret": keystore, "image": spec["containers"][0]["image"]}
+
+(cluster,), after = workloads(sys.argv[1]), workloads(sys.argv[2])
+shape = [(d["kind"], d["spec"]["replicas"]) for d in after]
+if shape != [("Deployment", 1)]:
+    print(f"FAIL: the steps back to one pod render {shape}, expected one Deployment of one pod")
+    sys.exit(0)
+print("PASS: the steps back to one pod render one Deployment of one pod, and no StatefulSet")
+env, kept = settings(after[0])
+provider = env.get("MP_EXTENSION_PROPERTIES_PROVIDER")
+if provider == "database":
+    print("PASS: the one pod keeps reading its plugin settings from the database, so a plugin stays off")
+else:
+    print(f"FAIL: MP_EXTENSION_PROPERTIES_PROVIDER is {provider!r} after the steps, so plugins turned off come back on")
+_, had = settings(cluster)
+changed = [f"{k} was {had[k]!r}, now {kept[k]!r}" for k in had if not had[k] or kept[k] != had[k]]
+if changed:
+    print("FAIL: the steps back to one pod change " + "; ".join(changed))
+else:
+    print("PASS: the one pod has the cluster's server ID, keystore Secret and image")
+PY
+    else
+      bad "helm template fails with the values in 'Moving a cluster back to one pod': $(cat "$WORK/one-pod.err")"
     fi
   fi
 fi
