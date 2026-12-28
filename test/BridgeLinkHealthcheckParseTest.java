@@ -1,5 +1,5 @@
 /*
- * Unit test for BridgeLinkHealthcheck: a table of parseStatus cases, and the note markReady prints — IRT-2015.
+ * Unit test for BridgeLinkHealthcheck: a table of parseStatus cases, and the note markReady prints.
  *
  * Run by test/image-test.sh on the HOST (not inside an image): it needs javac, which the hardened
  * runtime deliberately does not guarantee, and it tests pure parsing that has nothing to do with a
