@@ -375,8 +375,8 @@ Both images are scanned for OS and library vulnerabilities with [Trivy](https://
   (`--ignore-unfixed`, OS packages only) — the layer this repo controls. Unfixed OS CVEs (no upstream
   patch yet) don't fail the build but are still reported.
 - **Library / application-JAR CVEs are _not_ gated here.** They come from the BridgeLink release
-  tarball baked in via `BINARY_URL`; this repo can't fix them — only a new Core release can. They are reported in the SARIF above and tracked against Core
-  separately.
+  tarball baked in via `BINARY_URL`; this repo can't fix them, only a new Core release can. They are
+  reported in the SARIF above and tracked against Core separately.
 
 ### Scan locally
 
@@ -964,7 +964,7 @@ Measured on one server with its database stopped:
 So a liveness probe pointed at `/api/server/status` times out and restarts the pod after
 `failureThreshold × periodSeconds` of *any* database outage. `/api/server/version` returns an
 in-memory value and needs no authentication, so it answers if and only if the JVM and Jetty are
-actually serving — which is what liveness should mean.
+actually serving, which is what liveness should mean.
 
 Three gotchas if you write these yourself: exec probes default to `timeoutSeconds: 1`, which a cold
 JVM plus a TLS handshake will exceed; an `httpGet` probe needs the `X-Requested-With` header or it
