@@ -20,11 +20,15 @@ on:
     branches: [main]
     paths:
       - "charts/**"
+      - "minikube-values.yaml"
+      - "scripts/deploy-minikube.sh"
       - ".github/workflows/chart.yml"
   push:
     branches: [main]
     paths:
       - "charts/**"
+      - "minikube-values.yaml"
+      - "scripts/deploy-minikube.sh"
       - ".github/workflows/chart.yml"
 
 permissions:
@@ -1216,15 +1220,13 @@ jobs:
           # need extra ports, and an internal NLB needs annotations, so those are settable.
           WA="--set webadmin.enabled=true --set webadmin.acceptLicense=true"
           helm template bl charts/bridgelink $SID $WA > /tmp/svc-default.yaml
-          # deploy-minikube.sh writes its own values file and waits for a LoadBalancer address. Render
-          # exactly what it writes, so it keeps working whatever the chart default is.
-          sed -n '/cat > "\$MINIKUBE_VALUES" << EOL$/,/^EOL$/p' scripts/deploy-minikube.sh | sed '1d;$d' > /tmp/minikube-values.yaml
-          [ -s /tmp/minikube-values.yaml ] || { echo "::error::could not extract the values file from scripts/deploy-minikube.sh"; exit 1; }
+          # deploy-minikube.sh installs with minikube-values.yaml and waits for a LoadBalancer address.
+          # Render that file, so the script keeps working whatever the chart default is.
           # The script passes the server ID on its helm command line rather than in that file.
           sed -n '/^helm upgrade --install /,/[^\\]$/p' scripts/deploy-minikube.sh > /tmp/minikube-helm.txt
           grep -q -- '--set-string bridgelink.environment.SERVER_ID="\$SERVER_ID"' /tmp/minikube-helm.txt \
             || { echo "::error::the helm command in scripts/deploy-minikube.sh does not pass bridgelink.environment.SERVER_ID, so its install fails"; cat /tmp/minikube-helm.txt; exit 1; }
-          helm template bl charts/bridgelink $SID -f /tmp/minikube-values.yaml > /tmp/svc-minikube.yaml
+          helm template bl charts/bridgelink $SID -f minikube-values.yaml > /tmp/svc-minikube.yaml
           helm template bl charts/bridgelink $SID --set bridgelink.service.ports.http=null > /tmp/svc-nohttp.yaml
           cat > /tmp/svc-ports.yaml <<'EOF'
           bridgelink:
@@ -1440,8 +1442,15 @@ jobs:
         # chart uses when the release name already contains bridgelink. The script renders a
         # release named bridgelink and one named acme, fails when the README names a resource
         # that either one does not render, and checks that helm show readme links the examples by
-        # full URL. It reads the server ID flag from SID.
+        # full URL. It reads the server ID flag from SID. It says what else it checks, in both
+        # READMEs and the text Helm prints after an install, in its header.
         run: bash charts/test/readme-test.sh
+
+      - name: The Minikube script only reaches Minikube
+        # scripts/deploy-minikube.sh deletes every BridgeLink install in its namespace before it makes
+        # a new one. The test runs it against stand-ins for minikube, kubectl and helm, and fails when
+        # a command does not name Minikube's own context.
+        run: bash charts/test/minikube-test.sh
 
       - name: Chart README is regenerated from values.yaml
         run: |
