@@ -58,8 +58,8 @@ fi
 # This script deletes every BridgeLink install in the namespace, so it must only ever reach Minikube,
 # whatever cluster kubectl points at. Minikube names its kubectl context after the active profile.
 MINIKUBE_CONTEXT="$(minikube profile)"
-if ! kubectl config get-contexts "$MINIKUBE_CONTEXT" &> /dev/null; then
-    echo -e "${RED}Error: kubectl has no context named ${MINIKUBE_CONTEXT} for Minikube${NC}"
+if [ -z "$MINIKUBE_CONTEXT" ] || ! kubectl config get-contexts "$MINIKUBE_CONTEXT" &> /dev/null; then
+    echo -e "${RED}Error: kubectl has no context named '${MINIKUBE_CONTEXT}' for Minikube${NC}"
     echo "Run 'minikube update-context', then run this script again."
     exit 1
 fi

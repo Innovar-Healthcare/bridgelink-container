@@ -56,8 +56,8 @@ STUB
 cat > "$BIN/kubectl" <<'STUB'
 #!/usr/bin/env bash
 echo "kubectl $*" >> "$CALLS"
-case " $* " in
-  *" config "*)          # asked whether a context exists
+case "$* " in
+  "config "*)            # asked whether a context exists
     [ "$CONTEXT_EXISTS" = 1 ] || { echo "error: context not found" >&2; exit 1; }
     echo "$PROFILE" ;;
   *" -f - "*)            cat > /dev/null ;;
@@ -106,7 +106,7 @@ else
   bad "the script did not run to its end (exit $CODE), so the checks below prove little: $(tail -n 3 "$OUT")"
 fi
 # `kubectl config` reads kubectl's own file and reaches no cluster.
-unnamed="$(grep '^kubectl ' "$CALLS" | grep -vE '^kubectl (.* )?config ' | grep -vE -- "--context[= ]$PROFILE( |\$)" || true)
+unnamed="$(grep '^kubectl ' "$CALLS" | grep -v '^kubectl config ' | grep -vE -- "--context[= ]$PROFILE( |\$)" || true)
 $(grep '^helm ' "$CALLS" | grep -vE -- "--kube-context[= ]$PROFILE( |\$)" || true)"
 unnamed="$(printf '%s\n' "$unnamed" | sed '/^$/d')"
 if [ -z "$unnamed" ]; then
@@ -142,6 +142,11 @@ stopped() {
 info "No context for Minikube"
 deploy no-context 0
 stopped "kubectl has no context for Minikube" "$PROFILE"
+
+info "No profile name"
+# An empty --context means kubectl's current one, whatever cluster that is.
+PROFILE="" deploy no-profile
+stopped "Minikube gives no profile name" "minikube update-context"
 
 info "No kubectl"
 mkdir "$WORK/bin-no-kubectl"
