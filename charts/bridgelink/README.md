@@ -1,6 +1,6 @@
 # bridgelink
 
-![Version: 0.14.0](https://img.shields.io/badge/Version-0.14.0-informational?style=flat-square)
+![Version: 0.14.1](https://img.shields.io/badge/Version-0.14.1-informational?style=flat-square)
 ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square)
 ![AppVersion: 26.9.0](https://img.shields.io/badge/AppVersion-26.9.0-informational?style=flat-square)
 
@@ -41,7 +41,7 @@ SERVER_ID=$(uuidgen | tr '[:upper:]' '[:lower:]')
 echo "$SERVER_ID"
 
 # Install the chart
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.0 \
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.1 \
   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID"
 ```
 
@@ -63,7 +63,7 @@ bridgelink:
 ```
 
 ```bash
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.0 -f values.yaml
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.1 -f values.yaml
 ```
 
 ### From a checkout
@@ -236,7 +236,7 @@ helm uninstall bridgelink
 > release's BridgeLink service:
 >
 > ```bash
-> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.0 \
+> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.1 \
 >   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID" \
 >   --set webadmin.enabled=true --set webadmin.acceptLicense=true
 > ```
@@ -263,7 +263,9 @@ helm uninstall bridgelink
    - Password: `admin`
 
    That is the server's built-in first login. The chart does not set or store an admin password,
-   so change it as soon as you have logged in.
+   so change it as soon as you have logged in. From BridgeLink 26.12 that login can only read its own
+   user and change its password until you do; see
+   [The default admin login](https://github.com/Innovar-Healthcare/bridgelink-container/blob/main/README.md#default-admin-login).
 
 ## Security Considerations
 
@@ -296,6 +298,7 @@ This chart deploys:
 - A PersistentVolumeClaim for appdata, which holds the keystore (unless `bridgelink.persistence.enabled`
   is false, or it is a cluster)
 - A Secret holding the database and keystore passwords (unless you supply your own)
+- For a cluster, a PodDisruptionBudget, so a node drain takes one pod at a time
 - Optionally: a listener Service for channel ports, a ServiceAccount, the bundled PostgreSQL (on by
   default, for evaluation), WebAdmin, and a metrics Service with a Prometheus Operator
   ServiceMonitor
@@ -305,7 +308,8 @@ It creates no Ingress or RBAC roles. For metrics, see [Metrics](#metrics).
 ### Resource names
 
 Everything the chart creates is named `<fullname>` followed by what it is: `-bl` for the
-BridgeLink Deployment (or StatefulSet) and Service, `-bl-pods` for a cluster's second Service,
+BridgeLink Deployment (or StatefulSet) and Service and a cluster's PodDisruptionBudget, `-bl-pods`
+for a cluster's second Service,
 `-credentials`, `-appdata`, `-listeners`, `-metrics`,
 `-webadmin`, `-postgres` and `-postgres-config`. The one exception is the ServiceAccount, which
 is `<fullname>` alone unless you set `serviceAccount.name`. This guide writes names that way.
@@ -319,7 +323,7 @@ when the release name already contains `bridgelink`, and `<release>-bridgelink` 
 
 `fullnameOverride` replaces `<fullname>` outright. `nameOverride` replaces the word `bridgelink`
 in the rule. To list the names in an install, run
-`kubectl get all,secret,configmap,pvc,serviceaccount -l app.kubernetes.io/instance=<release>`.
+`kubectl get all,secret,configmap,pvc,serviceaccount,poddisruptionbudget -l app.kubernetes.io/instance=<release>`.
 
 ## Replicas and upgrades
 
@@ -606,8 +610,10 @@ running, so you can turn it on. Take two upgrades:
   the message history first.
 - **Turn it off before you remove the plugin.** Without the plugin on every pod, messages are sent
   twice.
-- To finish the messages a crashed or stopped pod left while other pods run the channel, stop the
-  channel on every server, then start it.
+- **A pod that restarts finishes the messages it left**, even while other pods run the channel. You
+  have nothing to do.
+- **For a pod that does not come back**, such as after scaling down, or messages still incomplete after
+  its restart, stop the channel on every server, then start it.
 
 ## Exposing BridgeLink
 
@@ -967,8 +973,9 @@ bridgelink:
 - **A presigned S3 URL expires.** A pod that starts after that, after a node replacement for
   example, cannot download the zip. The server still starts, without the plugin. The log line is
   `Problem with extensions download from <url>` (Rocky image) or
-  `Problem with download/extract from <url>` (DHI image). To avoid this, serve the zips from a
-  host you control whose URLs do not expire, or use a claim.
+  `Problem with download/extract from <url>` (DHI image). The log leaves out the URL's query string
+  and any user name and password, so a presigned URL's signature is not in it. To avoid expiry, serve
+  the zips from a host you control whose URLs do not expire, or use a claim.
 - `ALLOW_INSECURE: "true"` skips certificate checks for a host with a self-signed certificate. It
   applies to every download the image makes, not just plugins.
 
@@ -1138,7 +1145,8 @@ nothing. Both need the Prometheus Metrics plugin, and the chart does not install
   a Grafana dashboard: server status, channel state, message rates per channel, queue depth per
   connector, database pool use and JVM heap. Import it in Grafana and pick your Prometheus data
   source when asked. Panels show channel and connector names while the plugin sends them, and the
-  ids when it does not.
+  ids when it does not. They name each server by its hostname, which in a cluster is the pod's name
+  and stays the same when the pod is replaced, or by its address when the plugin sends no hostname.
 - [prometheus-rules.yaml](https://github.com/Innovar-Healthcare/bridgelink-container/blob/main/charts/bridgelink/examples/prometheus-rules.yaml),
   six alert rules: a channel that stopped, a growing queue, a high error rate, a full database
   pool, a server that is not OK, and a server Prometheus cannot scrape. Add the file to
@@ -1171,6 +1179,11 @@ The bundled PostgreSQL does **not** meet "restricted": the official image starts
 evaluation only; in a restricted namespace, use an external database.
 
 ## Upgrading
+
+**Moving to a BridgeLink 26.12 or later image** restricts accounts whose password is weak or has
+expired, automation accounts included: every API call but reading their own user and changing the
+password answers HTTP 403 until it is changed. See
+[The default admin login, and upgrading to 26.12](https://github.com/Innovar-Healthcare/bridgelink-container/blob/main/README.md#default-admin-login).
 
 **Chart 0.11.0** sizes BridgeLink's heap from its memory limit:
 
@@ -1467,8 +1480,9 @@ A changed value restarts BridgeLink on the next upgrade.
    - Validate database URL
 
 3. **Memory issues** (`java.lang.OutOfMemoryError` in the log):
-   - The heap is 256 MB unless you set it; see [Memory](#memory)
-   - Keep the heap below `bridgelink.resources.limits.memory`
+   - The heap is 75% of `bridgelink.resources.limits.memory` unless you set it, 1536 MB with the
+     default 2Gi limit; see [Memory](#memory)
+   - Keep a heap you set yourself below that limit
 
 ## Support
 
