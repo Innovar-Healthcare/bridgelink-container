@@ -1,0 +1,20 @@
+{{- if include "bridgelink.cluster.enabled" . }}
+# A node drain takes one pod at a time, and waits for its replacement to be ready before the next.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "bridgelink.fullname" . }}-bl
+  labels:
+    {{- include "bridgelink.labels" . | nindent 4 }}
+spec:
+  # Not minAvailable: 1, which would stop a cluster scaled to one pod from ever being drained.
+  maxUnavailable: 1
+  {{- /* On by default from Kubernetes 1.27. */}}
+  {{- if semverCompare ">=1.27-0" .Capabilities.KubeVersion.Version }}
+  # A running pod that is not ready can always be evicted, so a stuck one does not block a drain.
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "bridgelink.selectorLabels" . | nindent 6 }}
+{{- end }}
