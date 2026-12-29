@@ -9,6 +9,8 @@
 #   - every dashboard panel names servers by hostname, so a server keeps its one line when a new pod
 #     gives it a new address, and by address when the plugin sends no hostname. Each panel's own query
 #     is run by `promtool test rules` against made-up servers;
+#   - the Channel state table tells a channel on standby, stopped here because another server leads
+#     it, apart from one that is stopped, and the panel says what standby means;
 #   - the rules file passes `promtool check rules` and defines exactly the six alerts;
 #   - `promtool test rules` on charts/test/monitoring/prometheus-rules.test.yaml shows each alert
 #     firing and not firing;
@@ -228,10 +230,31 @@ if columns.get("state", 99) < columns.get("server", -1) and "instance" in column
 else:
     print(f"FAIL: the Channel state table's columns are {sorted(columns, key=columns.get)}, expected a server column after state, and instance")
 
+# ---- how the table shows standby ----
+table = panel.get("Channel state") or {}
+colors = {}
+for o in (table.get("fieldConfig") or {}).get("overrides") or []:
+    if (o.get("matcher") or {}).get("options") != "state":
+        continue
+    for prop in o.get("properties") or []:
+        for m in (prop.get("value") or []) if prop.get("id") == "mappings" else []:
+            colors.update({value: shown.get("color") for value, shown in (m.get("options") or {}).items()})
+if colors.get("standby") == "gray":
+    print("PASS: the Channel state table shows standby in gray")
+else:
+    print(f"FAIL: the Channel state table's color for standby is {colors.get('standby')}, expected gray (it has: {colors})")
+about = str(table.get("description", ""))
+if "standby" in about.lower() and "Channel Coordinator" in about:
+    print("PASS: the Channel state panel's description says what standby means")
+else:
+    print(f"FAIL: the Channel state panel's description does not explain standby and name Channel Coordinator: {about}")
+
 # ---- made-up servers ----
 JOB, CHANNEL, CONNECTOR = "bl-bridgelink-metrics", "00000000-0000-0000-0000-000000000001", "1"
-def series(address, info, values, rate, level):
-    """Everything one server reports. rate is messages a minute, level a value to tell servers apart."""
+def series(address, info, values, rate, level, state="started", leader=None, names=True):
+    """Everything one server reports. rate is messages a minute, level a value to tell servers apart.
+    leader is what Channel Coordinator reports for the channel, None when it reports nothing; names
+    is whether the plugin sends channel names."""
     base = f'instance="{address}",job="{JOB}"'
     ch = f'{base},channel_id="{CHANNEL}"'
     start, last = values
@@ -240,10 +263,13 @@ def series(address, info, values, rate, level):
         return f"{gap}{value}+{step}x{last - start}"
     yield f"bridgelink_server_info{{{base},server_id=\"00000000-0000-0000-0000-000000000000\",version=\"27.3.0\"{info}}}", line(1)
     yield f"bridgelink_server_status{{{base}}}", line(1)
-    yield f'bridgelink_channel_info{{{ch},channel_name="Example ADT"}}', line(1)
+    if names:
+        yield f'bridgelink_channel_info{{{ch},channel_name="Example ADT"}}', line(1)
     yield f'bridgelink_connector_info{{{ch},connector_id="{CONNECTOR}",connector_name="Example out"}}', line(1)
-    yield f'bridgelink_channel_state{{{ch},state="started"}}', line(1)
-    yield f'bridgelink_channel_state{{{ch},state="stopped"}}', line(0)
+    yield f'bridgelink_channel_state{{{ch},state="started"}}', line(int(state == "started"))
+    yield f'bridgelink_channel_state{{{ch},state="stopped"}}', line(int(state == "stopped"))
+    if leader is not None:
+        yield f"bridgelink_coordinator_channel_leader{{{ch}}}", line(leader)
     for kind in ("received", "sent", "errored", "filtered"):
         yield f"bridgelink_channel_messages_{kind}_total{{{ch}}}", line(0, rate)
     yield f'bridgelink_connector_queue_messages{{{ch},connector_id="{CONNECTOR}"}}', line(level)
@@ -314,6 +340,60 @@ for title, (labels, value) in WANT.items():
         written += 1
         with open(f"{out}/{written:02d} {title} {t.get('refId', '')}.yaml", "w", encoding="utf-8") as f:
             yaml.safe_dump({"rule_files": [], "fuzzy_compare": True, "evaluation_interval": "1m", "tests": tests}, f, sort_keys=False)
+
+# ---- a channel on standby, and one that is stopped ----
+A, A_NEW, B = "10.0.0.1:9140", "10.0.0.9:9140", "10.0.0.2:9140"
+def server(address, name, state, leader=None, minutes=(0, 60), names=True):
+    return list(series(address, host(name), minutes, 60, 3, state, leader, names))
+def within(namespace, reported):
+    return [(s.replace("{", f'{{namespace="{namespace}",', 1), v) for s, v in reported]
+def led_until(address, value, minute):  # then no longer reported, as when a channel is set to Stopped
+    return [(f'bridgelink_coordinator_channel_leader{{instance="{address}",job="{JOB}",channel_id="{CHANNEL}"}}', f"{value}x{minute} stale")]
+def row(address, name, state, channel_name="Example ADT"):
+    return {"instance": address, "job": JOB, "channel_id": CHANNEL, "channel_name": channel_name, "state": state, "server": name}
+
+LED_BY_THE_OTHER = server(A, "bl-0", "started", 1) + server(B, "bl-1", "stopped", 0)
+# For each case: what the servers report, the server picked in the dashboard's filter, the minute the
+# table is read, and every row it then has, with all its labels.
+STANDBY_CASES = {
+    "standby where another server leads the channel": (
+        LED_BY_THE_OTHER, ".*", 60, [row(A, "bl-0", "started"), row(B, "bl-1", "standby")]),
+    "standby on a drained server, which reports no leader value": (
+        server(A, "bl-0", "started", 1) + server(B, "bl-1", "stopped"), ".*", 60,
+        [row(A, "bl-0", "started"), row(B, "bl-1", "standby")]),
+    "one standby row while the leader's old and new address both report": (
+        server(A, "bl-0", "started", 1, (0, 33)) + server(A_NEW, "bl-0", "started", 1, (30, 60)) + server(B, "bl-1", "stopped", 0),
+        ".*", 32, [row(A, "bl-0", "started"), row(A_NEW, "bl-0", "started"), row(B, "bl-1", "standby")]),
+    "stopped on the server that leads the channel": (
+        server(A, "bl-0", "stopped", 1) + server(B, "bl-1", "stopped", 0), ".*", 60,
+        [row(A, "bl-0", "stopped"), row(B, "bl-1", "standby")]),
+    "stopped when no server leads the channel": (
+        server(A, "bl-0", "stopped", 0) + server(B, "bl-1", "stopped", 0), ".*", 60,
+        [row(A, "bl-0", "stopped"), row(B, "bl-1", "stopped")]),
+    "stopped when a person set the channel to Stopped": (
+        server(A, "bl-0", "stopped") + led_until(A, 1, 30) + server(B, "bl-1", "stopped") + led_until(B, 0, 30), ".*", 60,
+        [row(A, "bl-0", "stopped"), row(B, "bl-1", "stopped")]),
+    "a leader in another namespace does not count": (
+        within("dev", LED_BY_THE_OTHER) + within("prod", server("10.0.1.2:9140", "bl-1", "stopped", 0)), ".*", 60,
+        [row(A, "bl-0", "started"), row(B, "bl-1", "standby"), row("10.0.1.2:9140", "bl-1", "stopped")]),
+    "standby when the filter shows the standby server alone": (
+        LED_BY_THE_OTHER, B, 60, [row(B, "bl-1", "standby")]),
+    "started and stopped without Channel Coordinator": (
+        server(A, "bl-0", "started") + server(B, "bl-1", "stopped"), ".*", 60,
+        [row(A, "bl-0", "started"), row(B, "bl-1", "stopped")]),
+    "one row each when the plugin sends no channel names": (
+        server(A, "bl-0", "started", 1, names=False) + server(B, "bl-1", "stopped", 0, names=False), ".*", 60,
+        [row(A, "bl-0", "started", CHANNEL), row(B, "bl-1", "standby", CHANNEL)]),
+}
+# A file for each case, so a failure names the case.
+for t in table.get("targets") or []:
+    for n, (case, (reported, picked, minute, rows)) in enumerate(STANDBY_CASES.items(), written + 1):
+        samples = [{"labels": "{" + ", ".join(f'{k}="{v}"' for k, v in shown.items()) + "}", "value": 1} for shown in rows]
+        test = {"name": case, "interval": "1m", "input_series": [{"series": s, "values": v} for s, v in reported], "promql_expr_test": [
+            {"expr": str(t.get("expr", "")).replace("$instance", picked), "eval_time": f"{minute}m", "exp_samples": samples}]}
+        with open(f"{out}/{n:02d} Channel state, {case}.yaml", "w", encoding="utf-8") as f:
+            yaml.safe_dump({"rule_files": [], "evaluation_interval": "1m", "tests": [test]}, f, sort_keys=False)
+
 if written >= len(WANT):
     print(f"PASS: read {written} queries from the dashboard's nine panels")
 else:
@@ -323,11 +403,13 @@ PY
   for q in "$WORK/queries"/*.yaml; do
     [ -e "$q" ] || continue
     name="$(basename "$q" .yaml)"
+    want="one line per server, by hostname or else by address, with its own values"
+    case "$name" in *"Channel state, "*) want="exactly the expected rows" ;; esac
     if out="$(docker run --rm -v "$WORK/queries:/q:ro" --entrypoint promtool "$PROMTOOL_IMAGE" test rules "/q/$name.yaml" 2>&1)"; then
-      ok "${name#* }: one line per server, by hostname or else by address, with its own values"
+      ok "${name#* }: $want"
     else
-      bad "${name#* }: its query does not give one line per server:"
-      grep -vE '^ *$|^ *[*|)(]|^Unit Testing' <<< "$out" | head -12 | cut -c1-260 | sed 's/^/      /'
+      bad "${name#* }: its query does not give $want:"
+      grep -vE '^ *$|^ *[*|)(]|^Unit Testing' <<< "$out" | head -12 | cut -c1-600 | sed 's/^/      /'
     fi
   done
 fi
