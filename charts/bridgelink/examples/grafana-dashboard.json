@@ -146,7 +146,7 @@
       "id": 2,
       "type": "table",
       "title": "Channel state",
-      "description": "Each deployed channel's current state: started, paused, stopped, standby or other. Standby means the channel is stopped on this server because Channel Coordinator is running it on another one. A halted channel reads as stopped.",
+      "description": "Each deployed channel's current state: started, paused, stopped, standby or other. Standby means the channel is stopped on this server because Channel Coordinator has another server leading it. A halted channel reads as stopped.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"

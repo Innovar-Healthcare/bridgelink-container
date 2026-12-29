@@ -376,6 +376,9 @@ STANDBY_CASES = {
     "a leader in another namespace does not count": (
         within("dev", LED_BY_THE_OTHER) + within("prod", server("10.0.1.2:9140", "bl-1", "stopped", 0)), ".*", 60,
         [row(A, "bl-0", "started"), row(B, "bl-1", "standby"), row("10.0.1.2:9140", "bl-1", "stopped")]),
+    "a leader in another job does not count": (
+        LED_BY_THE_OTHER + [(s.replace(f'job="{JOB}"', 'job="other"'), v) for s, v in server("10.0.1.2:9140", "bl-1", "stopped", 0)], ".*", 60,
+        [row(A, "bl-0", "started"), row(B, "bl-1", "standby"), dict(row("10.0.1.2:9140", "bl-1", "stopped"), job="other")]),
     "standby when the filter shows the standby server alone": (
         LED_BY_THE_OTHER, B, 60, [row(B, "bl-1", "standby")]),
     "started and stopped without Channel Coordinator": (
