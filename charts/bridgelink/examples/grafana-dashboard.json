@@ -146,7 +146,7 @@
       "id": 2,
       "type": "table",
       "title": "Channel state",
-      "description": "Each deployed channel's current state: started, paused, stopped or other. A halted channel reads as stopped.",
+      "description": "Each deployed channel's current state: started, paused, stopped, standby or other. Standby means the channel is stopped on this server because Channel Coordinator is running it on another one. A halted channel reads as stopped.",
       "datasource": {
         "type": "prometheus",
         "uid": "${DS_PROMETHEUS}"
@@ -191,6 +191,10 @@
                       "other": {
                         "color": "orange",
                         "index": 3
+                      },
+                      "standby": {
+                        "color": "gray",
+                        "index": 4
                       }
                     }
                   }
@@ -222,7 +226,7 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "refId": "A",
-          "expr": "max by (instance, job, channel_id, state) (bridgelink_channel_state{instance=~\"$instance\"} == 1)\n* on (instance, job, channel_id) group_left (channel_name)\n(\n    max by (instance, job, channel_id, channel_name) (bridgelink_channel_info{instance=~\"$instance\"})\n  or on (instance, job, channel_id)\n    label_replace(max by (instance, job, channel_id) (bridgelink_channel_state{instance=~\"$instance\"}) * 0 + 1, \"channel_name\", \"$1\", \"channel_id\", \"(.+)\")\n)\n* on (instance, job) group_left (server)\n(\n    label_replace(max by (instance, job, hostname) (bridgelink_server_info{instance=~\"$instance\", hostname!=\"\"}), \"server\", \"$1\", \"hostname\", \"(.+)\")\n  or on (instance, job)\n    label_replace(max by (instance, job) (bridgelink_server_info{instance=~\"$instance\"}), \"server\", \"$1\", \"instance\", \"(.+)\")\n)",
+          "expr": "max by (instance, job, channel_id, state) (\n  label_replace(\n    max by (namespace, instance, job, channel_id, state) (bridgelink_channel_state{instance=~\"$instance\", state=\"stopped\"}) == 1\n    and on (namespace, job, channel_id)\n    max by (namespace, job, channel_id) (bridgelink_coordinator_channel_leader) == 1\n    unless on (namespace, instance, job, channel_id)\n    max by (namespace, instance, job, channel_id) (bridgelink_coordinator_channel_leader) == 1,\n    \"state\", \"standby\", \"state\", \"stopped\"\n  )\n  or on (namespace, instance, job, channel_id)\n  bridgelink_channel_state{instance=~\"$instance\"} == 1\n)\n* on (instance, job, channel_id) group_left (channel_name)\n(\n    max by (instance, job, channel_id, channel_name) (bridgelink_channel_info{instance=~\"$instance\"})\n  or on (instance, job, channel_id)\n    label_replace(max by (instance, job, channel_id) (bridgelink_channel_state{instance=~\"$instance\"}) * 0 + 1, \"channel_name\", \"$1\", \"channel_id\", \"(.+)\")\n)\n* on (instance, job) group_left (server)\n(\n    label_replace(max by (instance, job, hostname) (bridgelink_server_info{instance=~\"$instance\", hostname!=\"\"}), \"server\", \"$1\", \"hostname\", \"(.+)\")\n  or on (instance, job)\n    label_replace(max by (instance, job) (bridgelink_server_info{instance=~\"$instance\"}), \"server\", \"$1\", \"instance\", \"(.+)\")\n)",
           "legendFormat": "",
           "range": false,
           "format": "table",
