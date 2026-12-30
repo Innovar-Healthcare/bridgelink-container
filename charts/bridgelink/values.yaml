@@ -26,7 +26,7 @@ bridgelink:
 
   cluster:
     # -- Run BridgeLink as a cluster: `replicaCount` pods that share one database and one server ID,
-    # as a StatefulSet. Needs BridgeLink 27.3 or later, PostgreSQL and `keystore.existingSecret`. The
+    # as a StatefulSet. Needs BridgeLink 27.1 or later, PostgreSQL and `keystore.existingSecret`. The
     # chart sets what every pod must share, and refuses settings that are unsafe with several pods.
     # Read the README's "Running a cluster" section before turning it on for a running release.
     enabled: false
@@ -36,8 +36,8 @@ bridgelink:
     repository: innovarhealthcare/bridgelink
     # -- BridgeLink container image tag. Defaults to the Rocky image. For the hardened (DHI) image
     # set `tag: 26.9.0-dhi` and `runAsUser: 65532` / `runAsGroup: 65532` (see below). A JDK
-    # qualifier selects another Java build of the same release, such as `27.3.0-jdk25` or
-    # `27.3.0-dhi-jdk25` for Java 25 (27.3 and later); the UID follows the image family as above.
+    # qualifier selects another Java build of the same release, such as `27.1.0-jdk25` or
+    # `27.1.0-dhi-jdk25` for Java 25 (27.1 and later); the UID follows the image family as above.
     tag: 26.9.0
     # -- Image pull policy
     pullPolicy: IfNotPresent

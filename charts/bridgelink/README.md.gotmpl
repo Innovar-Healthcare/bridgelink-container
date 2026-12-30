@@ -344,7 +344,7 @@ a DNS name of its own. The other Services keep their names and spread connection
 
 A cluster needs:
 
-- **BridgeLink 27.3 or later.** The chart refuses an image tag that starts with an older version. It
+- **BridgeLink 27.1 or later.** The chart refuses an image tag that starts with an older version. It
   cannot tell the version of a tag such as `latest` or a commit id.
 - **PostgreSQL.** Use an external database. The bundled one is for evaluation, and its limit of 100
   connections is enough for two pods at most.
@@ -365,7 +365,7 @@ It does not need the Channel Coordinator plugin, but polling channels do; see
    STOREPASS=$(openssl rand -hex 24) KEYPASS=$(openssl rand -hex 24)
    mkdir keystore && chmod 777 keystore    # the image's user writes the file
    bl_keytool() {
-     docker run --rm -v "$PWD/keystore:/keystore" --entrypoint keytool innovarhealthcare/bridgelink:27.3.0 \
+     docker run --rm -v "$PWD/keystore:/keystore" --entrypoint keytool innovarhealthcare/bridgelink:27.1.0 \
        "$@" -storetype JCEKS -keystore /keystore/keystore.jks -storepass "$STOREPASS" -keypass "$KEYPASS"
    }
    # The data-encryption key, then the TLS certificate. BridgeLink looks for these two aliases.
@@ -398,7 +398,7 @@ It does not need the Channel Coordinator plugin, but polling channels do; see
      cluster:
        enabled: true
      image:
-       tag: 27.3.0
+       tag: 27.1.0
      keystore:
        existingSecret: bridgelink-keystore
      credentials:
@@ -523,7 +523,7 @@ upgrade itself needs permission to manage PodDisruptionBudgets.
 
 ### Moving a one-pod release to a cluster
 
-1. Move to BridgeLink 27.3 or later as one pod, if you have not. Do not combine this with the steps
+1. Move to BridgeLink 27.1 or later as one pod, if you have not. Do not combine this with the steps
    below.
 2. Set `MP_EXTENSION_PROPERTIES_PROVIDER: database` under `bridgelink.environment` and upgrade while
    it is still one pod. It restarts once. Check which plugins are turned on: that now comes from the
@@ -552,7 +552,7 @@ it to. Without the provider setting below, **every plugin you turned off comes b
      cluster:
        enabled: false
      image:
-       tag: 27.3.0
+       tag: 27.1.0
      keystore:
        existingSecret: bridgelink-keystore
      environment:
@@ -570,7 +570,7 @@ any time it was off. Look for them in the message history before step 3. To keep
 ### Without Channel Coordinator
 
 The Channel Coordinator plugin runs each polling channel on one pod at a time, moves it when that pod
-stops, and carries changes between the pods. It needs BridgeLink 27.3 or later on PostgreSQL, and a
+stops, and carries changes between the pods. It needs BridgeLink 27.1 or later on PostgreSQL, and a
 license. The chart does not check for it. Without it:
 
 - **Every pod reads the same polling source.** A File, Database or SFTP reader running on two pods can
@@ -1053,7 +1053,7 @@ ServiceMonitor, so a Prometheus run by the
 [Prometheus Operator](https://prometheus-operator.dev) finds the port by itself.
 
 **The plugin must be installed and licensed.** Install its zip as in [Plugins](#plugins), and
-license it against the server ID. BridgeLink 27.3 is the first release the plugin supports. Without
+license it against the server ID. BridgeLink 27.1 is the first release the plugin supports. Without
 the plugin, BridgeLink starts normally and Prometheus shows the target as down. Installed but not
 licensed, every scrape gets HTTP 403.
 

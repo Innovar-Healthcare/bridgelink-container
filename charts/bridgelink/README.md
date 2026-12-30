@@ -1,6 +1,6 @@
 # bridgelink
 
-![Version: 0.14.2](https://img.shields.io/badge/Version-0.14.2-informational?style=flat-square)
+![Version: 0.14.3](https://img.shields.io/badge/Version-0.14.3-informational?style=flat-square)
 ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square)
 ![AppVersion: 26.9.0](https://img.shields.io/badge/AppVersion-26.9.0-informational?style=flat-square)
 
@@ -41,7 +41,7 @@ SERVER_ID=$(uuidgen | tr '[:upper:]' '[:lower:]')
 echo "$SERVER_ID"
 
 # Install the chart
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.2 \
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.3 \
   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID"
 ```
 
@@ -63,7 +63,7 @@ bridgelink:
 ```
 
 ```bash
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.2 -f values.yaml
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.3 -f values.yaml
 ```
 
 ### From a checkout
@@ -236,7 +236,7 @@ helm uninstall bridgelink
 > release's BridgeLink service:
 >
 > ```bash
-> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.2 \
+> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.3 \
 >   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID" \
 >   --set webadmin.enabled=true --set webadmin.acceptLicense=true
 > ```
@@ -346,7 +346,7 @@ a DNS name of its own. The other Services keep their names and spread connection
 
 A cluster needs:
 
-- **BridgeLink 27.3 or later.** The chart refuses an image tag that starts with an older version. It
+- **BridgeLink 27.1 or later.** The chart refuses an image tag that starts with an older version. It
   cannot tell the version of a tag such as `latest` or a commit id.
 - **PostgreSQL.** Use an external database. The bundled one is for evaluation, and its limit of 100
   connections is enough for two pods at most.
@@ -367,7 +367,7 @@ It does not need the Channel Coordinator plugin, but polling channels do; see
    STOREPASS=$(openssl rand -hex 24) KEYPASS=$(openssl rand -hex 24)
    mkdir keystore && chmod 777 keystore    # the image's user writes the file
    bl_keytool() {
-     docker run --rm -v "$PWD/keystore:/keystore" --entrypoint keytool innovarhealthcare/bridgelink:27.3.0 \
+     docker run --rm -v "$PWD/keystore:/keystore" --entrypoint keytool innovarhealthcare/bridgelink:27.1.0 \
        "$@" -storetype JCEKS -keystore /keystore/keystore.jks -storepass "$STOREPASS" -keypass "$KEYPASS"
    }
    # The data-encryption key, then the TLS certificate. BridgeLink looks for these two aliases.
@@ -400,7 +400,7 @@ It does not need the Channel Coordinator plugin, but polling channels do; see
      cluster:
        enabled: true
      image:
-       tag: 27.3.0
+       tag: 27.1.0
      keystore:
        existingSecret: bridgelink-keystore
      credentials:
@@ -525,7 +525,7 @@ upgrade itself needs permission to manage PodDisruptionBudgets.
 
 ### Moving a one-pod release to a cluster
 
-1. Move to BridgeLink 27.3 or later as one pod, if you have not. Do not combine this with the steps
+1. Move to BridgeLink 27.1 or later as one pod, if you have not. Do not combine this with the steps
    below.
 2. Set `MP_EXTENSION_PROPERTIES_PROVIDER: database` under `bridgelink.environment` and upgrade while
    it is still one pod. It restarts once. Check which plugins are turned on: that now comes from the
@@ -554,7 +554,7 @@ it to. Without the provider setting below, **every plugin you turned off comes b
      cluster:
        enabled: false
      image:
-       tag: 27.3.0
+       tag: 27.1.0
      keystore:
        existingSecret: bridgelink-keystore
      environment:
@@ -572,7 +572,7 @@ any time it was off. Look for them in the message history before step 3. To keep
 ### Without Channel Coordinator
 
 The Channel Coordinator plugin runs each polling channel on one pod at a time, moves it when that pod
-stops, and carries changes between the pods. It needs BridgeLink 27.3 or later on PostgreSQL, and a
+stops, and carries changes between the pods. It needs BridgeLink 27.1 or later on PostgreSQL, and a
 license. The chart does not check for it. Without it:
 
 - **Every pod reads the same polling source.** A File, Database or SFTP reader running on two pods can
@@ -1055,7 +1055,7 @@ ServiceMonitor, so a Prometheus run by the
 [Prometheus Operator](https://prometheus-operator.dev) finds the port by itself.
 
 **The plugin must be installed and licensed.** Install its zip as in [Plugins](#plugins), and
-license it against the server ID. BridgeLink 27.3 is the first release the plugin supports. Without
+license it against the server ID. BridgeLink 27.1 is the first release the plugin supports. Without
 the plugin, BridgeLink starts normally and Prometheus shows the target as down. Installed but not
 licensed, every scrape gets HTTP 403.
 
@@ -1302,7 +1302,7 @@ not apply.
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | bridgelink.affinity | object | `{}` | Pod affinity for BridgeLink |
-| bridgelink.cluster.enabled | bool | `false` | Run BridgeLink as a cluster: `replicaCount` pods that share one database and one server ID, as a StatefulSet. Needs BridgeLink 27.3 or later, PostgreSQL and `keystore.existingSecret`. The chart sets what every pod must share, and refuses settings that are unsafe with several pods. Read the README's "Running a cluster" section before turning it on for a running release. |
+| bridgelink.cluster.enabled | bool | `false` | Run BridgeLink as a cluster: `replicaCount` pods that share one database and one server ID, as a StatefulSet. Needs BridgeLink 27.1 or later, PostgreSQL and `keystore.existingSecret`. The chart sets what every pod must share, and refuses settings that are unsafe with several pods. Read the README's "Running a cluster" section before turning it on for a running release. |
 | bridgelink.containerSecurityContext | object | `{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}` | Security context for the BridgeLink container and the keystore init container. The defaults meet the "restricted" Pod Security Standard. `readOnlyRootFilesystem` cannot be enabled: the image writes its configuration under /opt/bridgelink at startup. |
 | bridgelink.credentials.existingSecret | string | `""` | Name of a Secret of your own holding the database password and the keystore passwords, for example one created by External Secrets from AWS Secrets Manager. When set, those passwords are read from it and the chart stores none of them; the bundled PostgreSQL, if enabled, reads the database password from it too. It takes precedence over `keystore.existingSecret` for the keystore passwords; an `extraEnv` entry of the same name takes precedence over both. |
 | bridgelink.credentials.keys.databasePassword | string | `"database.password"` | Key holding the database password (`MP_DATABASE_PASSWORD`). Not read for Derby. |
@@ -1326,7 +1326,7 @@ not apply.
 | bridgelink.helperImage.tag | string | `"1.37.0"` | Helper image tag. Pinned: a moving tag would change what runs without a chart change. |
 | bridgelink.image.pullPolicy | string | `"IfNotPresent"` | Image pull policy |
 | bridgelink.image.repository | string | `"innovarhealthcare/bridgelink"` | BridgeLink container image repository |
-| bridgelink.image.tag | string | `"26.9.0"` | BridgeLink container image tag. Defaults to the Rocky image. For the hardened (DHI) image set `tag: 26.9.0-dhi` and `runAsUser: 65532` / `runAsGroup: 65532` (see below). A JDK qualifier selects another Java build of the same release, such as `27.3.0-jdk25` or `27.3.0-dhi-jdk25` for Java 25 (27.3 and later); the UID follows the image family as above. |
+| bridgelink.image.tag | string | `"26.9.0"` | BridgeLink container image tag. Defaults to the Rocky image. For the hardened (DHI) image set `tag: 26.9.0-dhi` and `runAsUser: 65532` / `runAsGroup: 65532` (see below). A JDK qualifier selects another Java build of the same release, such as `27.1.0-jdk25` or `27.1.0-dhi-jdk25` for Java 25 (27.1 and later); the UID follows the image family as above. |
 | bridgelink.keystore.existingSecret | string | `""` | Name of a Secret holding a keystore and its passwords, under the keys `keystore.jks`, `keystore.storepass` and `keystore.keypass`. When set, the keystore is copied into appdata at every start (the Secret wins over what is on the volume) and the passwords replace `MP_KEYSTORE_STOREPASS` and `MP_KEYSTORE_KEYPASS`, unless `credentials.existingSecret` supplies them. Works with or without `persistence`. Required with `cluster.enabled`. The keystore must already hold the data-encryption key, so take it from a BridgeLink server's appdata or make it as the README's "Running a cluster" section shows: one with only a TLS certificate gets a new key at every start. |
 | bridgelink.listenerService.annotations | object | `{}` | Annotations for the listener Service (see `service.annotations`) |
 | bridgelink.listenerService.enabled | bool | `false` | Create the `<fullname>-listeners` Service and move `extraPorts` onto it, off the BridgeLink Service. Requires at least one `extraPorts` entry. |

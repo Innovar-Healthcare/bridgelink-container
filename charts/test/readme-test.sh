@@ -93,9 +93,9 @@ OPTIONAL=(--set bridgelink.metrics.enabled=true --set bridgelink.metrics.tokenRe
   --set bridgelink.listenerService.enabled=true
   --set-json 'bridgelink.extraPorts=[{"name":"mllp-adt","containerPort":6661}]'
   --set webadmin.enabled=true --set webadmin.acceptLicense=true)
-# A cluster needs a 27.3 image and a keystore Secret. Nothing is pulled or read here.
+# A cluster needs a 27.1 or later image and a keystore Secret. Nothing is pulled or read here.
 CLUSTER=(--set bridgelink.cluster.enabled=true --set bridgelink.replicaCount=2
-  --set-string bridgelink.image.tag=27.3.0 --set bridgelink.keystore.existingSecret=bridgelink-keystore)
+  --set-string bridgelink.image.tag=27.1.0 --set bridgelink.keystore.existingSecret=bridgelink-keystore)
 info "Rendering the chart for: $RELEASES"
 rendered_ok=1
 for rel in $RELEASES; do

@@ -453,13 +453,14 @@ jobs:
             no "MP_${kv%%=*}" "$(extra "{\"name\":\"MP_${kv%%=*}\",\"value\":\"${kv#*=}\"}")"
           done
           no fullnameOverride --set fullnameOverride=a-name-of-fifty-characters-which-is-one-over-limit
-          for tag in 26.9.0 26.9.0-dhi v26.12.1 27.2.9 ""; do no bridgelink.image.tag --set-string "bridgelink.image.tag=$tag"; done
+          for tag in 26.9.0 26.9.0-dhi 26.12.0 v26.12.1 27.0.9 ""; do no bridgelink.image.tag --set-string "bridgelink.image.tag=$tag"; done
+          refused "is older than 27.1" $SID "${C[@]}" --set-string bridgelink.image.tag=26.12.0
           echo "settings unsafe for a cluster are refused, each naming what to change"
           allowed() { helm template bl charts/bridgelink "$@" > /dev/null || { echo "::error::must render: $*"; exit 1; }; }
           allowed "${C[@]}" "$(extra '{"name":"SERVER_ID","valueFrom":{"secretKeyRef":{"name":"i","key":"id"}}}')"
           allowed $SID "${C[@]}" --set postgres.enabled=false \
             "$(extra '{"name":"MP_DATABASE_URL","valueFrom":{"secretKeyRef":{"name":"d","key":"url"}}}')"
-          for tag in 27.3.0-dhi-jdk25 v27.3.1 28.0 2741e0c nightly; do allowed $SID "${C[@]}" --set-string "bridgelink.image.tag=$tag"; done
+          for tag in 27.1.0 27.1.0-dhi 27.3.0 27.3.0-dhi-jdk25 v27.3.1 28.0 2741e0c nightly; do allowed $SID "${C[@]}" --set-string "bridgelink.image.tag=$tag"; done
           allowed $SID "${C[@]}" --set fullnameOverride=a-name-of-49-characters-which-is-just-at-the-edge
           allowed $SID "${C[@]}" --set bridgelink.replicaCount=0
           if helm template bl charts/bridgelink $SID "${C[@]}" --set bridgelink.cluster.enabeld=true > /dev/null 2>&1; then

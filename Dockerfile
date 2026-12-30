@@ -3,8 +3,8 @@
 # rebuilt with `--build-arg JAVA_MAJOR=17`, so a rebuild of an already-released tag never changes
 # the JDK it runs on. Declared before the first FROM so both stages see the same value.
 #
-# JAVA_MAJOR=25 needs BridgeLink 27.3 or later. This image starts the server through the release's
-# own ./blserver launcher, and launchers before 27.3 accept Java 17 to 21 only: on 25 they find no
+# JAVA_MAJOR=25 needs BridgeLink 27.1 or later. This image starts the server through the release's
+# own ./blserver launcher, and launchers before 27.1 accept Java 17 to 21 only: on 25 they find no
 # suitable JVM and the server never starts. Rocky Linux 9 ships java-25-openjdk in AppStream from 9.7.
 ARG JAVA_MAJOR=21
 

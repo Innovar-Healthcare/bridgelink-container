@@ -120,8 +120,8 @@ Channel Coordinator is not checked: a cluster runs without it, and the chart can
 {{- if $version -}}
 {{- $part := splitList "." $version -}}
 {{- $major := index $part 0 | atoi -}}
-{{- if or (lt $major 27) (and (eq $major 27) (lt (index $part 1 | atoi) 3)) -}}
-{{- fail (printf "bridgelink.image.tag %q is older than 27.3, the first BridgeLink release bridgelink.cluster.enabled can run. Set bridgelink.image.tag to 27.3.0 or later." $tag) -}}
+{{- if or (lt $major 27) (and (eq $major 27) (lt (index $part 1 | atoi) 1)) -}}
+{{- fail (printf "bridgelink.image.tag %q is older than 27.1, the first BridgeLink release bridgelink.cluster.enabled can run. Set bridgelink.image.tag to 27.1.0 or later." $tag) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

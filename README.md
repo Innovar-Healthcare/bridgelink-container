@@ -146,7 +146,7 @@ sitting alongside the Rocky tags (`26.9.0`, `latest`). You choose the base by ta
 base OS/runtime and the non-root UID differ.
 
 A tag may also carry a **JDK qualifier** when one release is published on two Java versions:
-`26.9.0-dhi` is the Java 21 build and `26.9.0-dhi-jdk17` the Java 17 one, and from 27.3 a
+`26.9.0-dhi` is the Java 21 build and `26.9.0-dhi-jdk17` the Java 17 one, and from 27.1 a
 `-jdk25` tag is the Java 25 build. An unqualified tag always means that release's primary JDK, so
 existing references keep pointing where they did.
 
@@ -194,14 +194,14 @@ published on Java 17, and the weekly `-dhi` rebuild passes the same argument so 
 the JDK it shipped with. The acceptance suite checks the runtime's Java version when
 `EXPECTED_JAVA` is set (see **Test** below).
 
-**Java 25 builds (`-jdk25` tags).** BridgeLink 27.3 and later also run on Java 25. Those releases
+**Java 25 builds (`-jdk25` tags).** BridgeLink 27.1 and later also run on Java 25. Those releases
 are published on Java 25 beside their Java 21 build, as `<version>-jdk25` (Rocky) and, on the
 Corretto 25 hardened base, `<version>-dhi-jdk25` and `<version>-dhi-slim-jdk25`. The unqualified
 tags, `latest`, `latest-dhi` and the minor-version tags stay on Java 21; a `-jdk25` tag has no
 rolling or minor-version tag, so name the release. The embedded Derby database works on Java 25,
 so these images need nothing extra. To build one yourself, pass `--build-arg JAVA_MAJOR=25` with a
-27.3 or later release tarball. Earlier releases do not run on Java 25: the Rocky image starts the
-server through the release's own launcher, which before 27.3 accepts Java 17 to 21 only and finds
+27.1 or later release tarball. Earlier releases do not run on Java 25: the Rocky image starts the
+server through the release's own launcher, which before 27.1 accepts Java 17 to 21 only and finds
 no suitable JVM.
 
 **Java 17 builds (`-jdk17` tags).** For deployments that must stay on Java 17, 26.9.0 and 26.6.1
@@ -350,8 +350,8 @@ IMAGE=innovarhealthcare/bridgelink:26.9.0-dhi-slim SKIP_BUILD=1 \
 IMAGE=innovarhealthcare/bridgelink:26.9.0-dhi-jdk17 SKIP_BUILD=1 EXPECTED_JAVA=17 \
   DEFAULT_DB=postgres EXPECT_DERBY_EXIT=1 test/image-test.sh
 
-# A 27.3 or later release on Java 25 (either Dockerfile; Rocky shown):
-BINARY_URL="<27.3+ release tarball>" IMAGE=innovarhealthcare/bridgelink:27.3.0-jdk25 \
+# A 27.1 or later release on Java 25 (either Dockerfile; Rocky shown):
+BINARY_URL="<27.1+ release tarball>" IMAGE=innovarhealthcare/bridgelink:27.1.0-jdk25 \
   DOCKERFILE=Dockerfile EXPECTED_UID=1000 CHECK_NO_SHELL=0 \
   JAVA_MAJOR=25 EXPECTED_JAVA=25 test/image-test.sh
 ```
