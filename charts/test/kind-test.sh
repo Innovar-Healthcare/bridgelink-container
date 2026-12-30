@@ -447,7 +447,7 @@ refused_for() {   # <what is wrong> <what the message must say> <helm arguments.
 }
 refused_for "no keystore Secret" "bridgelink.keystore.existingSecret is required" \
   --set-string bridgelink.keystore.existingSecret=
-refused_for "an image older than 27.3" 'bridgelink.image.tag "26.9.0" is older than 27.3' \
+refused_for "an image older than 27.1" 'bridgelink.image.tag "26.9.0" is older than 27.1' \
   --set-string bridgelink.image.tag=26.9.0
 AFTER="$(pod_state)"
 [[ "$BEFORE" == *"=True "* ]] && [ "$AFTER" = "$BEFORE" ] && [ -z "$(k get statefulset -o name)" ] \
