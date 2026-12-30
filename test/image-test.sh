@@ -37,8 +37,8 @@
 #   # A 26.6.1-or-later release built on Java 17 (no usable embedded Derby):
 #   IMAGE=innovarhealthcare/bridgelink:26.9.0-dhi-jdk17 SKIP_BUILD=1 EXPECTED_JAVA=17 \
 #     DEFAULT_DB=postgres EXPECT_DERBY_EXIT=1 test/image-test.sh
-#   # A 27.3-or-later release on Java 25 (published as the -jdk25 tags):
-#   BINARY_URL="https://.../BridgeLink_unix_27_3_0.tar.gz" JAVA_MAJOR=25 EXPECTED_JAVA=25 test/image-test.sh
+#   # A 27.1-or-later release on Java 25 (published as the -jdk25 tags):
+#   BINARY_URL="https://.../BridgeLink_unix_27_1_0.tar.gz" JAVA_MAJOR=25 EXPECTED_JAVA=25 test/image-test.sh
 #
 # Requires: docker (with buildx), python3, curl. Building the DHI image needs `docker login dhi.io`.
 set -u
