@@ -666,7 +666,7 @@
         },
         "metrics": {
           "additionalProperties": false,
-          "description": "The Prometheus Metrics plugin's port, on a ClusterIP Service of its own",
+          "description": "The Metrics Exporter plugin's port, on a ClusterIP Service of its own",
           "properties": {
             "enabled": {
               "default": "false",

@@ -10,7 +10,7 @@
 #   BridgeLinkServerNotOK       server status not OK for 2m
 #   BridgeLinkTargetDown        Prometheus cannot scrape the metrics port for 2m
 #
-# Sample Prometheus alert rules for BridgeLink. They need the Prometheus Metrics plugin installed
+# Sample Prometheus alert rules for BridgeLink. They need the Metrics Exporter plugin installed
 # and licensed on each BridgeLink server; without it there is nothing to alert on but `up`. The
 # Helm chart does not install this file. Add it to Prometheus's `rule_files`, or, with the
 # Prometheus Operator, put the `groups` below under the `spec` of a PrometheusRule resource.

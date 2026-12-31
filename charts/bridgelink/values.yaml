@@ -181,15 +181,15 @@ bridgelink:
     # -- Load balancer class for the listener Service. Used only when `type` is LoadBalancer.
     loadBalancerClass: ""
 
-  # The Prometheus Metrics plugin's scrape port, on a Service of its own that never leaves the cluster.
+  # The Metrics Exporter plugin's scrape port, on a Service of its own that never leaves the cluster.
   # The plugin must be installed and licensed; see the README's "Metrics" section. Its other settings
-  # stay `MP_PROMETHEUS_METRICS_*` variables in `extraEnv` or `environment`.
+  # stay `MP_METRICS_EXPORTER_*` variables in `extraEnv` or `environment`.
   metrics:
     # -- Turn on the plugin's metrics port, add it to the BridgeLink container as `metrics`, and create
     # the `<fullname>-metrics` Service. Changes the pod, so BridgeLink restarts on upgrade.
     enabled: false
     # -- Port the plugin listens on, used as the container port and the Service port. Must not be 8443,
-    # 8080 or an `extraPorts` port. Set it here, not with `MP_PROMETHEUS_METRICS_PORT` in `extraEnv`.
+    # 8080 or an `extraPorts` port. Set it here, not with `MP_METRICS_EXPORTER_PORT` in `extraEnv`.
     port: 9140
     token:
       # -- Name of an existing Secret holding the scrape token. Required while `tokenRequired` is true.

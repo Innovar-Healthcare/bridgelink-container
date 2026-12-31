@@ -57,7 +57,7 @@
       }
     ]
   },
-  "description": "Sample BridgeLink dashboard. Needs the Prometheus Metrics plugin on each BridgeLink server.",
+  "description": "Sample BridgeLink dashboard. Needs the Metrics Exporter plugin on each BridgeLink server.",
   "editable": true,
   "graphTooltip": 1,
   "links": [],

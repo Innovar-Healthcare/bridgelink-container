@@ -672,10 +672,10 @@ if missing:
     print(f"FAIL: the Metrics section has no absolute link to: {', '.join(missing)}")
 else:
     print("PASS: the Metrics section links all three examples with absolute links")
-if "Prometheus Metrics plugin" in section:
-    print("PASS: the Metrics section names the Prometheus Metrics plugin")
+if "Metrics Exporter plugin" in section:
+    print("PASS: the Metrics section names the Metrics Exporter plugin")
 else:
-    print("FAIL: the Metrics section does not name the Prometheus Metrics plugin")
+    print("FAIL: the Metrics section does not name the Metrics Exporter plugin")
 rel = re.findall(r"\]\((?!https?://)[^)]*examples/[^)]*\)", section)
 if rel:
     print(f"FAIL: relative examples links break in helm show readme: {', '.join(rel)}")

@@ -1,4 +1,4 @@
-# Sample output of the Prometheus Metrics plugin's /metrics, from BridgeLink 27.3.0 with three
+# Sample output of the Metrics Exporter plugin's /metrics, from BridgeLink 27.3.0 with three
 # channels: two started, one stopped with five messages queued. Captured from a test server; the
 # server id, channel ids and channel and connector names are replaced by placeholders. The
 # bridgelink_coordinator_channel_leader lines were added by hand from the metric's definition.

@@ -134,10 +134,10 @@ spec:
         {{- if $metrics.enabled }}
         {{- /* The scrape token, like the passwords, only ever from a Secret: a plain value in
         environment is never rendered beside it. */}}
-        {{- if and $metrics.tokenRequired (not (has "MP_PROMETHEUS_METRICS_TOKEN" $extra)) }}
-        {{- include "bridgelink.credentialEnv" (list "MP_PROMETHEUS_METRICS_TOKEN" (dict "secret" $metrics.token.existingSecret "key" $metrics.token.key)) | nindent 8 }}
+        {{- if and $metrics.tokenRequired (not (has "MP_METRICS_EXPORTER_TOKEN" $extra)) }}
+        {{- include "bridgelink.credentialEnv" (list "MP_METRICS_EXPORTER_TOKEN" (dict "secret" $metrics.token.existingSecret "key" $metrics.token.key)) | nindent 8 }}
         {{- end }}
-        {{- $skip = append $skip "MP_PROMETHEUS_METRICS_TOKEN" }}
+        {{- $skip = append $skip "MP_METRICS_EXPORTER_TOKEN" }}
         {{- end }}
         {{- /* SERVER_ID goes back in resolved, so it keeps its sorted position and an upgrade
         that does not set it renders the same pod template as before. Not evaluated when
@@ -154,12 +154,12 @@ spec:
         {{- end }}
         {{- /* The metrics settings replace an environment key of the same name; extraEnv still wins. */}}
         {{- if $metrics.enabled }}
-        {{- $set := dict "MP_PROMETHEUS_METRICS_ENABLED" "true" "MP_PROMETHEUS_METRICS_PORT" (toString $metrics.port) }}
+        {{- $set := dict "MP_METRICS_EXPORTER_ENABLED" "true" "MP_METRICS_EXPORTER_PORT" (toString $metrics.port) }}
         {{- if not $metrics.tokenRequired }}
-        {{- $_ := set $set "MP_PROMETHEUS_METRICS_TOKEN_REQUIRED" "false" }}
+        {{- $_ := set $set "MP_METRICS_EXPORTER_TOKEN_REQUIRED" "false" }}
         {{- else }}
         {{- /* Required is the plugin's default; tokenRequired decides it, not environment. */}}
-        {{- $_ := unset $env "MP_PROMETHEUS_METRICS_TOKEN_REQUIRED" }}
+        {{- $_ := unset $env "MP_METRICS_EXPORTER_TOKEN_REQUIRED" }}
         {{- end }}
         {{- range $key, $value := $set }}
         {{- if not (has $key $extra) }}
