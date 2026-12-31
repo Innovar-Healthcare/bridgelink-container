@@ -95,7 +95,8 @@ jobs:
         # pod may change. The chart version and the BridgeLink release are left out (the chart
         # and version labels, and the image tag, pinned on both sides), so a routine version bump
         # passes. A pull request that changes the default render on purpose fails here, and the
-        # diff it prints is what its reviewer weighs.
+        # diff it prints is what its reviewer weighs. The names of the metrics variables are left out
+        # here because the next step checks them exactly.
         if: github.event_name == 'pull_request'
         env:
           BASE: origin/${{ github.base_ref }}
@@ -110,7 +111,7 @@ jobs:
             startupProbe: {exec: {command: ["true"]}, timeoutSeconds: 5}
             readinessProbe: {exec: {command: ["true"]}, timeoutSeconds: 5}
           EOF
-          VERSIONED='helm.sh/chart:|app.kubernetes.io/version:'
+          VERSIONED='helm.sh/chart:|app.kubernetes.io/version:|name: MP_[A-Z_]*METRICS_'
           for extra in "" "-f /tmp/off-ports.yaml --set webadmin.enabled=true --set webadmin.acceptLicense=true" \
                        "-f /tmp/off-secret.yaml"; do
             # shellcheck disable=SC2086  # extra is a list of flags
@@ -145,8 +146,8 @@ jobs:
             --set-string bridgelink.metrics.serviceMonitor.labels.release=kps
           T notoken --set bridgelink.metrics.enabled=true --set bridgelink.metrics.tokenRequired=false \
             --set bridgelink.metrics.serviceMonitor.enabled=true
-          T plain "${M[@]}" --set-string 'bridgelink.environment.MP_PROMETHEUS_METRICS_TOKEN=plain-Tok#1'
-          T host "${M[@]}" --set-json 'bridgelink.extraEnv=[{"name":"MP_PROMETHEUS_METRICS_HOST","value":"127.0.0.1"}]'
+          T plain "${M[@]}" --set-string 'bridgelink.environment.MP_METRICS_EXPORTER_TOKEN=plain-Tok#1'
+          T host "${M[@]}" --set-json 'bridgelink.extraEnv=[{"name":"MP_METRICS_EXPORTER_HOST","value":"127.0.0.1"}]'
           python3 - <<'PY'
           import yaml
           def load(name):
@@ -160,6 +161,8 @@ jobs:
               names = [e['name'] for e in pod['spec']['containers'][0]['env']]
               assert len(names) == len(set(names)), f'duplicate env names: {names}'
               return {e['name']: e for e in pod['spec']['containers'][0]['env']}
+          def metrics_names(e):   # the exact set, so a variable under any other name fails too
+              return {n for n in e if 'METRICS' in n}
           ADMIN = [('https', 8443, 'https', 'TCP'), ('http', 8080, 'http', 'TCP')]
 
           svcs, pod, sms, _ = load('on')
@@ -174,11 +177,12 @@ jobs:
           assert 'app.kubernetes.io/component' not in pod['metadata']['labels'], 'the component label must stay off the pod'
           assert not sms, 'a ServiceMonitor rendered with serviceMonitor.enabled off'
           e = env(pod)
-          assert e['MP_PROMETHEUS_METRICS_ENABLED'].get('value') == 'true', e.get('MP_PROMETHEUS_METRICS_ENABLED')
-          assert e['MP_PROMETHEUS_METRICS_PORT'].get('value') == '9140', e.get('MP_PROMETHEUS_METRICS_PORT')
-          tok = e['MP_PROMETHEUS_METRICS_TOKEN']
+          assert metrics_names(e) == {'MP_METRICS_EXPORTER_ENABLED', 'MP_METRICS_EXPORTER_PORT', 'MP_METRICS_EXPORTER_TOKEN'}, \
+              f'metrics variables: {sorted(metrics_names(e))}'
+          assert e['MP_METRICS_EXPORTER_ENABLED'].get('value') == 'true', e.get('MP_METRICS_EXPORTER_ENABLED')
+          assert e['MP_METRICS_EXPORTER_PORT'].get('value') == '9140', e.get('MP_METRICS_EXPORTER_PORT')
+          tok = e['MP_METRICS_EXPORTER_TOKEN']
           assert 'value' not in tok and tok['valueFrom']['secretKeyRef'] == {'name': 'bl-metrics', 'key': 'token'}, tok
-          assert 'MP_PROMETHEUS_METRICS_TOKEN_REQUIRED' not in e
 
           svcs, _, _, _ = load('lb')
           assert svcs['bl-bridgelink-bl']['spec']['type'] == 'LoadBalancer' and ports(svcs['bl-bridgelink-bl']) == ADMIN
@@ -202,17 +206,18 @@ jobs:
 
           _, pod, sms, _ = load('notoken')
           e = env(pod)
-          assert e['MP_PROMETHEUS_METRICS_TOKEN_REQUIRED'].get('value') == 'false', e.get('MP_PROMETHEUS_METRICS_TOKEN_REQUIRED')
-          assert 'MP_PROMETHEUS_METRICS_TOKEN' not in e, 'tokenRequired=false must set no token'
+          assert metrics_names(e) == {'MP_METRICS_EXPORTER_ENABLED', 'MP_METRICS_EXPORTER_PORT', 'MP_METRICS_EXPORTER_TOKEN_REQUIRED'}, \
+              f'metrics variables with tokenRequired=false, which must set no token: {sorted(metrics_names(e))}'
+          assert e['MP_METRICS_EXPORTER_TOKEN_REQUIRED'].get('value') == 'false', e.get('MP_METRICS_EXPORTER_TOKEN_REQUIRED')
           assert len(sms) == 1 and 'authorization' not in sms[0]['spec']['endpoints'][0], 'no token, so no authorization'
 
           _, pod, _, docs = load('plain')
-          assert 'value' not in env(pod)['MP_PROMETHEUS_METRICS_TOKEN'], 'a plain value replaced the token from the Secret'
+          assert 'value' not in env(pod)['MP_METRICS_EXPORTER_TOKEN'], 'a plain value replaced the token from the Secret'
           assert 'plain-Tok#1' not in yaml.safe_dump([d for d in docs if d['kind'] != 'Secret']), 'the plain token was rendered'
 
           _, pod, _, _ = load('host')
           e = env(pod)
-          assert e['MP_PROMETHEUS_METRICS_HOST']['value'] == '127.0.0.1' and e['MP_PROMETHEUS_METRICS_PORT']['value'] == '9140', \
+          assert e['MP_METRICS_EXPORTER_HOST']['value'] == '127.0.0.1' and e['MP_METRICS_EXPORTER_PORT']['value'] == '9140', \
               'the plugin\'s other settings must pass through extraEnv beside the chart\'s'
           print('metrics on: a ClusterIP Service of its own, the token from the Secret, the ServiceMonitor as documented')
           PY
@@ -233,10 +238,10 @@ jobs:
           refused bridgelink.metrics.enabled --set bridgelink.metrics.serviceMonitor.enabled=true
           refused bridgelink.metrics.port "${M[@]}" --set bridgelink.metrics.port=8443
           refused bridgelink.metrics.port "${M[@]}" --set bridgelink.metrics.port=8080
-          refused bridgelink.metrics.port "${M[@]}" \
-            --set-json 'bridgelink.extraEnv=[{"name":"MP_PROMETHEUS_METRICS_PORT","value":"9999"}]'
-          refused bridgelink.metrics.token.existingSecret "${M[@]}" \
-            --set-json 'bridgelink.extraEnv=[{"name":"MP_PROMETHEUS_METRICS_TOKEN","value":"plain"}]'
+          refused 'sets MP_METRICS_EXPORTER_PORT, but the metrics Service and container port follow bridgelink.metrics.port' "${M[@]}" \
+            --set-json 'bridgelink.extraEnv=[{"name":"MP_METRICS_EXPORTER_PORT","value":"9999"}]'
+          refused 'sets MP_METRICS_EXPORTER_TOKEN as plain text, which would put the token in the Deployment: put it in the Secret bridgelink.metrics.token.existingSecret' "${M[@]}" \
+            --set-json 'bridgelink.extraEnv=[{"name":"MP_METRICS_EXPORTER_TOKEN","value":"plain"}]'
           refused bridgelink.extraPorts "${M[@]}" --set-json 'bridgelink.extraPorts=[{"name":"metrics","containerPort":6661}]'
           refused bridgelink.extraPorts "${M[@]}" --set-json 'bridgelink.extraPorts=[{"name":"scrape","containerPort":9140}]'
           echo "metrics settings that cannot work are refused, each naming what to change"
