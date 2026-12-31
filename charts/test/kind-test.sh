@@ -501,7 +501,7 @@ kill "$PF_PID" 2>/dev/null; wait "$PF_PID" 2>/dev/null; PF_PID=""
 
 # ---- 5b. metrics port on a Service of its own ---------------------------------------------------
 info "5b. the metrics block opens the metrics port on a ClusterIP Service of its own"
-# The Prometheus Metrics plugin is not installed, since no published image runs a release it
+# The Metrics Exporter plugin is not installed, since no published image runs a release it
 # supports, so nothing answers on the port. This checks what the chart controls: the container port,
 # a Service that selects the pod and stays inside the cluster, the other Services left as they were,
 # and the settings, the token from a Secret included, reaching mirth.properties. Set on the upgrade
@@ -544,7 +544,7 @@ LPORTS="$(k get svc "$LISTENER_SVC" -o jsonpath='{.spec.ports[*].port}' 2>&1)"
 [ "$MPORTS" = "8443 8080" ] && [ "$LPORTS" = "$LISTEN_PORT" ] \
   && ok "the BridgeLink and listener Services are unchanged, and neither carries port $METRICS_PORT" \
   || bad "with metrics on, BridgeLink Service ports [$MPORTS] (want 8443 8080), listener Service [$LPORTS] (want $LISTEN_PORT)"
-REF="$(k get deploy bl-bridgelink-bl -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="MP_PROMETHEUS_METRICS_TOKEN")].valueFrom.secretKeyRef}')"
+REF="$(k get deploy bl-bridgelink-bl -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="MP_METRICS_EXPORTER_TOKEN")].valueFrom.secretKeyRef}')"
 LEAKS="$(k get deploy,configmap -o yaml | grep -cF -- "$METRICS_TOKEN")"
 [[ "$REF" == *'"name":"bl-metrics"'* ]] && [[ "$REF" == *'"key":"token"'* ]] && [ "$LEAKS" = "0" ] \
   && ok "the metrics token reaches the pod from Secret bl-metrics, and is in no Deployment or ConfigMap" \
@@ -555,10 +555,10 @@ if [[ "$BL_TAG" == *-dhi* ]]; then
   echo "  SKIP: mirth.properties not read: the hardened image ($BL_TAG) has no grep to read it with"
 else
   PROPS=/opt/bridgelink/conf/mirth.properties
-  GOT="$(k exec "$POD" -c bridgelink -- grep -cxE "prometheus\.metrics\.(enabled = true|port = $METRICS_PORT)" "$PROPS" 2>&1)"
-  TOK="$(k exec "$POD" -c bridgelink -- grep -cxF "prometheus.metrics.token = $METRICS_TOKEN" "$PROPS" 2>&1)"
+  GOT="$(k exec "$POD" -c bridgelink -- grep -cxE "metrics\.exporter\.(enabled = true|port = $METRICS_PORT)" "$PROPS" 2>&1)"
+  TOK="$(k exec "$POD" -c bridgelink -- grep -cxF "metrics.exporter.token = $METRICS_TOKEN" "$PROPS" 2>&1)"
   [ "$GOT" = "2" ] && [ "$TOK" = "1" ] \
-    && ok "mirth.properties has prometheus.metrics.enabled, .port $METRICS_PORT and the token from the Secret" \
+    && ok "mirth.properties has metrics.exporter.enabled, .port $METRICS_PORT and the token from the Secret" \
     || bad "mirth.properties: $GOT of the enabled and port lines (want 2), $TOK token lines matching the Secret (want 1)"
 fi
 
