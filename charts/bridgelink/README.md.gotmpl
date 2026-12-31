@@ -1046,7 +1046,7 @@ curl -k -u admin:<password> -H 'X-Requested-With: XMLHttpRequest' -H 'Accept: ap
 
 ## Metrics
 
-The Prometheus Metrics plugin serves BridgeLink's figures for Prometheus on a port of its own. The
+The Metrics Exporter plugin serves BridgeLink's figures for Prometheus on a port of its own. The
 `bridgelink.metrics` block turns that port on, adds it to the BridgeLink container as `metrics`, and
 puts it on a Service of its own, `<fullname>-metrics`. It can also create a
 ServiceMonitor, so a Prometheus run by the
@@ -1081,7 +1081,7 @@ bridgelink:
   port never leaves the cluster. It speaks plain HTTP. Do not add the port with `extraPorts`
   instead: that puts it on the BridgeLink Service, which may be a public load balancer.
 - **The token comes only from a Secret**, never from a value in plain text: a plain
-  `MP_PROMETHEUS_METRICS_TOKEN` in `bridgelink.environment` is ignored, and one in
+  `MP_METRICS_EXPORTER_TOKEN` in `bridgelink.environment` is ignored, and one in
   `bridgelink.extraEnv` fails the install. The ServiceMonitor sends it as a bearer token from the
   same Secret. To run the port without a token, set
   `bridgelink.metrics.tokenRequired: false` and leave `token.existingSecret` empty; turning metrics
@@ -1090,11 +1090,11 @@ bridgelink:
   container starts: `kubectl rollout restart deployment/<fullname>-bl`, or `statefulset/<fullname>-bl` for a
   [cluster](#running-a-cluster).
 - **Set the port with `bridgelink.metrics.port`** (default 9140). It is the container port and the
-  Service port. Setting `MP_PROMETHEUS_METRICS_PORT` in `bridgelink.extraEnv` fails the install,
+  Service port. Setting `MP_METRICS_EXPORTER_PORT` in `bridgelink.extraEnv` fails the install,
   because the Service would then point at a port the plugin is not listening on. The block sets
-  `MP_PROMETHEUS_METRICS_ENABLED`, `MP_PROMETHEUS_METRICS_PORT` and
-  `MP_PROMETHEUS_METRICS_TOKEN_REQUIRED` itself, replacing the same keys in `bridgelink.environment`.
-- **The plugin's other settings stay `MP_` variables**, such as `MP_PROMETHEUS_METRICS_HOST`, set
+  `MP_METRICS_EXPORTER_ENABLED`, `MP_METRICS_EXPORTER_PORT` and
+  `MP_METRICS_EXPORTER_TOKEN_REQUIRED` itself, replacing the same keys in `bridgelink.environment`.
+- **The plugin's other settings stay `MP_` variables**, such as `MP_METRICS_EXPORTER_HOST`, set
   under `bridgelink.extraEnv` or `bridgelink.environment`; see
   [Environment Variables](#environment-variables).
 - **A cluster without the Prometheus Operator must leave `serviceMonitor.enabled` off.** The chart
@@ -1137,7 +1137,7 @@ scrape_configs:
 ### Dashboard and alert rules
 
 Two sample files show what to watch, for a starting point to edit rather than to build from
-nothing. Both need the Prometheus Metrics plugin, and the chart does not install either:
+nothing. Both need the Metrics Exporter plugin, and the chart does not install either:
 
 - [grafana-dashboard.json](https://github.com/Innovar-Healthcare/bridgelink-container/blob/main/charts/bridgelink/examples/grafana-dashboard.json),
   a Grafana dashboard: server status, channel state, message rates per channel, queue depth per
@@ -1324,7 +1324,7 @@ The image reads:
 - `ALLOW_INSECURE`: `"true"` skips certificate and hostname checks on every download above.
 - `BL_HEALTH_ALWAYS_STATUS`: `"true"` makes the readiness probe keep checking the server's status
   after the first success. See the probe notes in `values.yaml` before you set it.
-- `MP_PROMETHEUS_METRICS_*`: the Prometheus Metrics plugin's settings. Turn the plugin's port on,
+- `MP_METRICS_EXPORTER_*`: the Metrics Exporter plugin's settings. Turn the plugin's port on,
   and set its port and token, with `bridgelink.metrics`; see [Metrics](#metrics).
 
 ## Memory
