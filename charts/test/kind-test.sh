@@ -6,7 +6,8 @@
 # message stored encrypted stays readable after the pod is replaced (keystore on the claim, then
 # from a Secret, then from one made with keytool before any server ran), that turning the cluster
 # on beside a running pod is refused, naming a wrong setting first if there is one, and so is a new image while cluster pods exist, that an upgrade
-# never changes a cluster's server ID without being told to, that evicting every cluster pod leaves
+# never changes a cluster's server ID without being told to, that a cluster's pods all start on one
+# machine although they prefer different ones, that evicting every cluster pod leaves
 # one ready throughout, that stopping a cluster pod refuses no new connection, that a channel
 # listener on an extra port answers through the listener Service, that the metrics block puts the metrics port on a ClusterIP Service of its own
 # and its settings, the token from a Secret included, reach mirth.properties, that the bundled
@@ -809,6 +810,15 @@ evict() {   # <pod>
     | k create --raw "/api/v1/namespaces/$NS/pods/$1/eviction" -f - 2>&1
 }
 if h install sd "$CHART" -f "$WORK/standin.yaml" --wait --timeout 5m >/dev/null; then
+  # The pods share this cluster's one node, so the rule that keeps them apart is only a preference.
+  SD_ANTI=.spec.template.spec.affinity.podAntiAffinity
+  PREFERS="$(k get statefulset "$SD_STS" -o jsonpath="{range $SD_ANTI.preferredDuringSchedulingIgnoredDuringExecution[*]}{.podAffinityTerm.topologyKey} {end}")"
+  REQUIRES="$(k get statefulset "$SD_STS" -o jsonpath="{$SD_ANTI.requiredDuringSchedulingIgnoredDuringExecution}")"
+  if [ "$PREFERS" = "kubernetes.io/hostname topology.kubernetes.io/zone " ] && [ -z "$REQUIRES" ]; then
+    ok "both pods are ready on one node, with a preference for different machines, then different zones"
+  else
+    bad "both pods are ready, but the StatefulSet prefers '$PREFERS' and requires '$REQUIRES', expected only a preference for different machines, then different zones"
+  fi
   # The budget is worked out a moment after the pods are ready, and refuses everything until then.
   k wait --for=jsonpath='{.status.disruptionsAllowed}'=1 "pdb/$SD_STS" --timeout=1m >/dev/null 2>"$WORK/pdb.err" \
     || bad "no disruption budget that allows one pod at a time: $(head -c 300 "$WORK/pdb.err")"
