@@ -866,10 +866,11 @@ Neither needs a sign-in or any header, and neither says anything else about the 
 
 **Ready** means the server has started, its startup deploy has finished and its main database answers.
 It answers within about 2 seconds even when the database hangs, and however long an outage lasts it
-uses one thread and one database connection in all. Each server holds that connection open from the
-first time it is asked, so allow for one more per server in your database's limit. Ready does **not**
-say that every channel deployed or started, that the database accepts writes, or that a separate
-read-only database is up. With embedded Derby it says only that the database is open.
+never uses more than two threads of its own and one database connection. Each server holds that
+connection open from the first time it is asked, so allow for one more per server in your database's
+limit. Ready does **not** say that every channel deployed or started, that the database accepts
+writes, or that a separate read-only database is up. With embedded Derby it says only that the
+database is open.
 
 **Alive** never touches the database.
 
