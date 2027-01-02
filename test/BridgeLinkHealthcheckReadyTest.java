@@ -1,17 +1,4 @@
 /*
- * Waits for new members of BridgeLinkHealthcheck, so it does not compile yet. Covers: the image and
- * the chart still work with BridgeLink versions that do not have the new checks, and a cluster's pod
- * follows Ready. It needs
- *
- *   static Verdict decide(String base, boolean alwaysStatus, long deadline)
- *   static final class Verdict { final boolean healthy; final String message; }
- *
- * where base is the server's address with no path, such as https://127.0.0.1:8443, and deadline is a
- * System.nanoTime() value that all requests of one run share. decide may throw where no server
- * answers; main reports that as unhealthy. Once they exist, delete this comment and take
- * ".ai-lab-handoff" off this file's name and off image-test.sh.ai-lab-handoff, which runs it.
- */
-/*
  * Unit test for BridgeLinkHealthcheck: which address the probe asks, and what it makes of the answer.
  *
  * Run by test/image-test.sh on the HOST, like BridgeLinkHealthcheckParseTest, against a small server

@@ -391,6 +391,17 @@ if command -v javac >/dev/null && command -v java >/dev/null; then
   else
     bad "healthcheck probe did not compile"; cat "$WORK/javac.log"
   fi
+  # Needs a marker it can write, unlike the cases above, so it runs on its own.
+  if javac -d "$WORK/unit" "$REPO_ROOT/bootstrap/BridgeLinkHealthcheck.java" \
+       "$SCRIPT_DIR/BridgeLinkHealthcheckReadyTest.java" >"$WORK/javac.log" 2>&1; then
+    if BL_HEALTH_MARKER="$WORK/ready-marker" java -cp "$WORK/unit" BridgeLinkHealthcheckReadyTest; then
+      ok "the probe asks the right address in each phase, on servers with and without Ready"
+    else
+      bad "healthcheck address cases failed (see above)"
+    fi
+  else
+    bad "healthcheck address cases did not compile"; cat "$WORK/javac.log"
+  fi
   if javac -d "$WORK/unit" "$REPO_ROOT/bootstrap/BridgeLinkBootstrap.java" \
        "$SCRIPT_DIR/BridgeLinkBootstrapUrlTest.java" >"$WORK/javac.log" 2>&1; then
     if java -cp "$WORK/unit" BridgeLinkBootstrapUrlTest "$PRINTED_LINKS"; then
