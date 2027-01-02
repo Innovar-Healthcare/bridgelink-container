@@ -52,7 +52,7 @@ DEFAULT_DB="${DEFAULT_DB:-derby}"
 EXPECT_DERBY_EXIT="${EXPECT_DERBY_EXIT:-0}"
 # Fixture for the default-backend containers in DEFAULT_DB=postgres mode. Deliberately NOT the `pg`
 # fixture test 6 starts: test 6c stops that one to prove the healthcheck's behaviour during a
-# database outage and never restarts it, so anything sharing it would lose its backend mid-suite.
+# database outage, and may not restart it, so anything sharing it would lose its backend mid-suite.
 PGDEF="pgdef"
 PGUSER="bridgelinktest"
 PGPASS="bridgelinktest"
@@ -780,23 +780,29 @@ else
   bad "server did not start (mysql)"; docker logs bl-mysql 2>&1 | tail -20
 fi
 
-# ---- 6c. HEALTHCHECK: two-phase probe, and the thread leak it exists to avoid ----------------
+# ---- 6c. HEALTHCHECK: two-phase probe, and a database outage ---------------------------------
 # IRT-2015 / issue #38. Consumes the bl-pg + pg pair from test 6 (finished with them) — tests 7 and
 # 8 use bl-boot and bl-persist, so nothing later depends on them.
 #
-# NOTE for DEFAULT_DB=postgres: the outage below stops the `pg` fixture and never restarts it. That
-# is why the default-backend containers use a SEPARATE fixture ($PGDEF) — reusing `pg` here would
-# pull the backend out from under bl-restart, bl-window and bl-persist mid-suite, and the resulting
-# failures in tests 6c2, 6d and 8 would look like flake rather than like this decision.
+# NOTE for DEFAULT_DB=postgres: the outage below stops the `pg` fixture, and only starts it again on a
+# server with /api/health/ready. That is why the default-backend containers use a SEPARATE fixture
+# ($PGDEF) — reusing `pg` here would pull the backend out from under bl-restart, bl-window and
+# bl-persist mid-suite, and the resulting failures in tests 6c2, 6d and 8 would look like flake rather
+# than like this decision.
 #
-# The probe polls /api/server/status until the server first reports ready, then switches to
-# /api/server/version. That is not an optimisation: /status leaks one Jetty worker thread per request
+# The probe asks /api/health/ready until the server is first ready, or /api/server/status on a server
+# too old to have it, then switches to /api/server/version. On an older server that is not an
+# optimisation: /status leaks one Jetty worker thread per request
 # permanently whenever the database is unreachable (it blocks in the Hikari pool checkout and a
 # client-side timeout does not release it — IRT-2018). A HEALTHCHECK polling it every 15s would leak
 # ~240 threads/hour during an outage and eventually kill the JVM.
 #
 # So the assertions below deliberately do NOT expect health to flip on database loss any more. What
 # they pin instead is that the leak is gone, and that the escape hatch still reports engine state.
+#
+# A server that has /api/health/ready is also asked it directly all through the outage, as a load
+# balancer would: it must say not ready, quickly, without using up threads, and say ready again once
+# the database is back. Which server the image holds is read from the server: 200 has it, 404 does not.
 info "6c. HEALTHCHECK"
 
 HC="$(docker image inspect "$IMAGE" --format '{{if .Config.Healthcheck}}{{json .Config.Healthcheck.Test}}{{else}}none{{end}}')"
@@ -845,13 +851,29 @@ wait_for_phase() {
   return 1
 }
 
-health_phase() {   # -> "version" | "status" | "" (unknown)
+health_phase() {   # -> "version" | "ready" | "status" | "" (unknown)
   local out; out="$(docker inspect --format '{{range .State.Health.Log}}{{.Output}}{{end}}' "$1" 2>/dev/null)"
-  case "$(printf '%s' "$out" | grep -o '/api/server/[a-z]*' | tail -1)" in
+  case "$(printf '%s' "$out" | grep -oE '/api/(server|health)/[a-z]+' | tail -1)" in
     */version) echo version ;;
+    */ready)   echo ready ;;
     */status)  echo status ;;
     *)         echo "" ;;
   esac
+}
+
+# health_check <port> <ready|alive> [curl args] -> "<HTTP status> <seconds> <body>", as a load
+# balancer asks: no sign-in and no extra header. The status is 000 when nothing answers in 5 seconds.
+health_check() {
+  local port="$1" check="$2" out; shift 2
+  out="$(curl -k -s -m 5 -w '\n%{http_code} %{time_total}' "$@" "https://localhost:$port/api/health/$check" 2>/dev/null)"
+  printf '%s %s\n' "$(printf '%s\n' "$out" | tail -1)" "$(printf '%s\n' "$out" | sed '$d' | tr -d '\r\n')"
+}
+
+# One run of the image's own probe with BL_HEALTH_ALWAYS_STATUS=true, as a cluster's pods run it.
+always_status_probe() {
+  docker exec -e BL_HEALTH_ALWAYS_STATUS=true "$1" \
+    java -XX:TieredStopAtLevel=1 -XX:+UseSerialGC -XX:-UsePerfData -Xmx32m \
+    -cp /opt/bridgelink/bootstrap BridgeLinkHealthcheck 2>&1
 }
 
 if docker inspect bl-pg --format '{{.State.Running}}' 2>/dev/null | grep -q true; then
@@ -869,6 +891,25 @@ if docker inspect bl-pg --format '{{.State.Running}}' 2>/dev/null | grep -q true
       last_health_output bl-pg | sed 's/^/    last health output: /'
     fi
 
+    # With the header, so an older server answers 404 for an address it does not have, and not 400.
+    HAS_READY=0
+    READY="$(health_check "$PGPORT" ready -H 'X-Requested-With: XMLHttpRequest')"
+    case "$READY" in
+      200\ *) HAS_READY=1; echo "  this server has /api/health/ready" ;;
+      404\ *) echo "  this server is older than /api/health/ready, so its checks do not apply" ;;
+      *) bad "/api/health/ready answered '$READY' on a ready server, expected 200, or 404 on an older one" ;;
+    esac
+    if [ "$HAS_READY" = "1" ]; then
+      for check in ready alive; do
+        ANSWER="$(health_check "$PGPORT" "$check")"
+        case "$ANSWER" in
+          "200 "*" $check") ok "/api/health/$check answers 200 and nothing else, without a sign-in or a header" ;;
+          *) bad "/api/health/$check answered '$ANSWER' without a header, expected 200 with the body '$check'" ;;
+        esac
+      done
+    fi
+    STARTED="$(docker inspect --format '{{.State.StartedAt}}' bl-pg 2>/dev/null)"
+
     # jcmd is present in the Rocky runtime (java-21-openjdk-devel) but is not guaranteed in the
     # hardened one, so the thread measurements are gated rather than silently returning nothing.
     T0=""; S0=""
@@ -878,7 +919,28 @@ if docker inspect bl-pg --format '{{.State.Running}}' 2>/dev/null | grep -q true
     docker stop pg >/dev/null 2>&1
     # ~8 healthcheck intervals at 15s. If the probe were still polling /status this window alone
     # would strand roughly that many threads in the Get status handler, permanently.
-    sleep 120
+    if [ "$HAS_READY" = "1" ]; then
+      ASKED=0 WRONG=0 LAST_WRONG=""
+      OUTAGE_END=$(( SECONDS + 120 ))
+      while [ "$SECONDS" -lt "$OUTAGE_END" ]; do
+        ANSWER="$(health_check "$PGPORT" ready)"; ASKED=$((ASKED+1))
+        # Not ready, in about 2 seconds: 3 leaves room for the TLS handshake on a loaded runner.
+        printf '%s\n' "$ANSWER" | awk '{ exit !($1 == 503 && $2 < 3) }' || { WRONG=$((WRONG+1)); LAST_WRONG="$ANSWER"; }
+        sleep 3
+      done
+      if [ "$WRONG" = "0" ]; then
+        ok "/api/health/ready answered 503 within 3 s all $ASKED times during the DB outage"
+      else
+        bad "/api/health/ready gave $WRONG of $ASKED wrong or slow answers during the DB outage, the last '$LAST_WRONG'"
+      fi
+      ANSWER="$(health_check "$PGPORT" alive)"
+      case "$ANSWER" in
+        200\ *) ok "/api/health/alive still 200 with the database down" ;;
+        *) bad "/api/health/alive answered '$ANSWER' with the database down" ;;
+      esac
+    else
+      sleep 120
+    fi
     T1=""; S1=""
     if [ "$CHECK_NO_SHELL" = "0" ]; then
       T1="$(jvm_threads bl-pg)"; S1="$(stuck_in_status bl-pg)"
@@ -929,13 +991,42 @@ if docker inspect bl-pg --format '{{.State.Running}}' 2>/dev/null | grep -q true
       && ok "/api/server/version still 200 with the database down" \
       || bad "/api/server/version returned $VCODE with the database down — the post-ready phase has no signal"
 
-    # The escape hatch still sees engine state: one explicit /status check must report unhealthy.
-    if docker exec -e BL_HEALTH_ALWAYS_STATUS=true bl-pg \
-         java -XX:TieredStopAtLevel=1 -XX:+UseSerialGC -XX:-UsePerfData -Xmx32m \
-         -cp /opt/bridgelink/bootstrap BridgeLinkHealthcheck 2>&1 | grep -q 'unhealthy:'; then
-      ok "BL_HEALTH_ALWAYS_STATUS=true still detects the engine is unavailable"
-    else
+    # The escape hatch still sees engine state: one explicit check must report unhealthy. On a server
+    # with Ready it must be Ready that says so, since asking /status strands a thread each time.
+    PROBE="$(always_status_probe bl-pg)"
+    if ! printf '%s\n' "$PROBE" | grep -q 'unhealthy:'; then
       bad "BL_HEALTH_ALWAYS_STATUS=true did not report unhealthy with the database down"
+      printf '%s\n' "$PROBE" | tail -3 | sed 's/^/    /'
+    elif [ "$HAS_READY" = "1" ] && ! printf '%s\n' "$PROBE" | grep 'unhealthy:' | grep '/api/health/ready' | grep -q 503; then
+      bad "BL_HEALTH_ALWAYS_STATUS=true reported unhealthy, but not from the 503 of /api/health/ready"
+      printf '%s\n' "$PROBE" | tail -3 | sed 's/^/    /'
+    else
+      ok "BL_HEALTH_ALWAYS_STATUS=true still detects the engine is unavailable"
+    fi
+
+    # The database comes back: Ready must follow it with no restart of the server.
+    if [ "$HAS_READY" = "1" ]; then
+      docker start pg >/dev/null 2>&1
+      BACK=0
+      if wait_for_pg pg; then
+        for _ in $(seq 1 60); do
+          ANSWER="$(health_check "$PGPORT" ready)"
+          case "$ANSWER" in 200\ *) BACK=1; break ;; esac
+          sleep 1
+        done
+      else
+        ANSWER="the postgres fixture did not start again"
+      fi
+      if [ "$BACK" = "1" ] && [ "$(docker inspect --format '{{.State.StartedAt}}' bl-pg 2>/dev/null)" = "$STARTED" ]; then
+        ok "/api/health/ready answers 200 again once the database is back, with no restart"
+      else
+        bad "/api/health/ready did not recover without a restart within 60 s of the database: '$ANSWER'"
+      fi
+      if always_status_probe bl-pg | grep -q '^healthy:'; then
+        ok "BL_HEALTH_ALWAYS_STATUS=true reports healthy again once the database is back"
+      else
+        bad "BL_HEALTH_ALWAYS_STATUS=true did not report healthy after the database came back"
+      fi
     fi
   else
     bad "container never reported healthy"
