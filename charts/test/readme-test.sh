@@ -11,6 +11,9 @@
 #     so a name that is right for one release name only cannot come back;
 #   - the steps for a new cluster, under "Setting one up", make every Secret and key that the pods
 #     read with the values those steps give, so the pods can start;
+#   - a cluster asks for different machines, then different zones, for its own BridgeLink pods only and
+#     only as a preference, a rule of the user's own replaces that whole, the example under "Where the
+#     pods run" makes it a requirement, and one pod gets no rule;
 #   - the values under "Moving a cluster back to one pod" give one pod that keeps reading its plugin
 #     settings from the database, with the cluster's server ID, keystore and image;
 #   - the README in the packaged chart links the EKS example values file with a full URL, since a
@@ -363,6 +366,105 @@ PY
   fi
 fi
 
+# ---- where a cluster's pods run ---------------------------------------------------------------
+info "Where a cluster's pods run"
+if present "$README" && [ "$rendered_ok" -eq 1 ] && [ -f "$WORK/cluster-bridgelink.yaml" ] && [ -f "$WORK/cluster-acme.yaml" ]; then
+  py_check "$README" "$CHART" "$WORK" "${SID_ARGS[@]}" "${OPTIONAL[@]}" "${CLUSTER[@]}" <<'PY'
+import json, re, subprocess, sys, textwrap, yaml
+
+readme, chart, work, *cluster_args = sys.argv[1:]
+PREFERRED = "preferredDuringSchedulingIgnoredDuringExecution"
+REQUIRED = "requiredDuringSchedulingIgnoredDuringExecution"
+MACHINE, ZONE = "kubernetes.io/hostname", "topology.kubernetes.io/zone"
+RELEASES = {"bridgelink": "bridgelink-bl", "acme": "acme-bridgelink-bl"}  # and its BridgeLink workload
+
+def result(good, passed, failed):
+    print(f"PASS: {passed}" if good else f"FAIL: {failed}")
+
+def workloads(text):
+    """Each workload's pod template, by the workload's name."""
+    return {d["metadata"]["name"]: d["spec"]["template"] for d in yaml.safe_load_all(text)
+            if d and d["kind"] in ("Deployment", "StatefulSet")}
+
+def rendered(name):
+    with open(f"{work}/{name}.yaml", encoding="utf-8") as f:
+        return workloads(f.read())
+
+def matched(term):
+    """The workloads, of both releases, whose pods a term counts. None if it is not plain labels."""
+    selector = term.get("labelSelector") or {}
+    if set(term) != {"topologyKey", "labelSelector"} or set(selector) != {"matchLabels"}:
+        return None
+    want = selector["matchLabels"].items()
+    return sorted(name for pods in clusters.values() for name, pod in pods.items()
+                  if want <= pod["metadata"]["labels"].items())
+
+clusters = {rel: rendered(f"cluster-{rel}") for rel in RELEASES}
+count = sum(len(pods) for pods in clusters.values())
+result(count == 6, "both releases render BridgeLink, WebAdmin and PostgreSQL, to tell their pods apart",
+       f"the two releases render {count} workloads, expected BridgeLink, WebAdmin and PostgreSQL of each")
+
+# The default: a preference for different machines, then for different zones.
+for rel, name in RELEASES.items():
+    affinity = clusters[rel][name]["spec"].get("affinity")
+    if not affinity:
+        print(f"FAIL: release {rel}: a cluster that sets no affinity asks for no placement at all")
+        continue
+    anti = affinity.get("podAntiAffinity") or {}
+    result(set(affinity) == {"podAntiAffinity"} and set(anti) == {PREFERRED},
+           f"release {rel}: a cluster's placement is only a preference, so every pod starts on one machine",
+           f"release {rel}: a cluster's default affinity is not only a preferred podAntiAffinity: {json.dumps(affinity)}")
+    terms = sorted(anti.get(PREFERRED) or [], key=lambda t: -t["weight"])
+    order = [(t["podAffinityTerm"]["topologyKey"], t["weight"]) for t in terms]
+    result([key for key, _ in order] == [MACHINE, ZONE] and order[0][1] > order[1][1],
+           f"release {rel}: a cluster prefers different machines, then different zones",
+           f"release {rel}: a cluster prefers {order}, expected {MACHINE} above {ZONE}")
+    counted = [matched(t["podAffinityTerm"]) for t in terms]
+    result(counted and all(c == [name] for c in counted),
+           f"release {rel}: the preference counts only this release's BridgeLink pods",
+           f"release {rel}: the preference counts the pods of {counted}, expected only {name} each time")
+
+# A rule of the user's own is used as written, with nothing of the default left in it.
+def replaces(what, affinity):
+    values = f"{work}/own-affinity.json"
+    with open(values, "w", encoding="utf-8") as f:
+        json.dump({"bridgelink": {"affinity": affinity}}, f)
+    r = subprocess.run(["helm", "template", "acme", chart, *cluster_args, "-f", values], capture_output=True, text=True)
+    if r.returncode:
+        print(f"FAIL: helm template fails for a cluster with {what}: {r.stderr.strip()[:300]}")
+        return
+    got = workloads(r.stdout)[RELEASES["acme"]]["spec"].get("affinity")
+    result(got == affinity, f"{what} replaces a cluster's default whole",
+           f"a cluster with {what} gets {json.dumps(got)}, expected exactly {json.dumps(affinity)}")
+
+replaces("a nodeAffinity rule alone", {"nodeAffinity": {REQUIRED: {"nodeSelectorTerms": [
+    {"matchExpressions": [{"key": "disktype", "operator": "In", "values": ["ssd"]}]}]}}})
+replaces("a podAntiAffinity that asks for nothing", {"podAntiAffinity": {}})
+
+# The README's own example, which makes different machines a requirement.
+text = open(readme, encoding="utf-8").read()
+m = re.search(r"^### Where the pods run\n(.*?)^##+ ", text, re.S | re.M)
+blocks = [textwrap.dedent(b) for b in re.findall(r"^ *```yaml\n(.*?)^ *```", m.group(1), re.S | re.M)] if m else []
+if len(blocks) != 1:
+    print(f"FAIL: 'Where the pods run' has {len(blocks)} yaml blocks, expected the one that requires different machines"
+          if m else "FAIL: no '### Where the pods run' section")
+else:
+    example = yaml.safe_load(blocks[0].replace("<release>", "acme"))["bridgelink"]["affinity"]
+    terms = (example.get("podAntiAffinity") or {}).get(REQUIRED) or []
+    got = [(t.get("topologyKey"), matched(t)) for t in terms]
+    result(got == [(MACHINE, [RELEASES["acme"]])],
+           "the example in 'Where the pods run' requires a machine for each of the release's BridgeLink pods",
+           f"the example in 'Where the pods run' requires {got}, expected {MACHINE} for only {RELEASES['acme']}")
+    replaces("the example in 'Where the pods run'", example)
+
+# One pod has nothing to be kept apart from, and its manifest must not change.
+for rel, name in RELEASES.items():
+    affinity = rendered(f"render-{rel}")[name]["spec"].get("affinity")
+    result(affinity is None, f"release {rel}: one pod without a cluster gets no placement rule",
+           f"release {rel}: one pod without a cluster gets a placement rule: {json.dumps(affinity)}")
+PY
+fi
+
 # ---- the text after an install -----------------------------------------------------------------
 info "The text Helm prints after an install"
 # notes NAME ARGS... : what `helm install` prints for these settings, into $WORK/notes-NAME.txt.
@@ -477,6 +579,20 @@ check("From a download URL", section("From a download URL"),
       {"that the log leaves out the query string": r"(?i)query string"})
 check("Dashboard and alert rules", section("Dashboard and alert rules"),
       {"that the dashboard names servers by hostname": r"(?i)\bhostname\b"})
+check("Where the pods run", section("Where the pods run"),
+      {"different machines, then different zones": r"(?i)\bdifferent machines\b.*\bdifferent zones\b",
+       "that it is a preference": r"(?i)\bpreference\b",
+       "that a rule of your own replaces it": r"(?i)\bbridgelink\.affinity\b[^.]*\breplaces?\b",
+       "that a rule about something else, such as nodeAffinity, does too": r"\bnodeAffinity\b",
+       "how to require it": r"\brequiredDuringSchedulingIgnoredDuringExecution\b",
+       "that a pod with no machine of its own then stays Pending": r"\bPending\b",
+       "how to have no rule": r"podAntiAffinity: \{\}",
+       "that changing it restarts the pods one at a time": r"(?i)\brestarts?\b[^.]*\bone at a time\b"})
+check("Draining a node", section("Draining a node"),
+      {"what the other node needs when different machines are required": r"(?i)\brequire[^.]*\bno (other )?(BridgeLink )?pod\b"})
+check("Upgrading", upgrading,
+      {"the one restart of a cluster that sets no bridgelink.affinity":
+       r"(?i)\bbridgelink\.affinity\b[^.]*\bonce\b|\bonce\b[^.]*\bbridgelink\.affinity\b"})
 PY
 fi
 
