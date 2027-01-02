@@ -893,13 +893,16 @@ example, in HAProxy:
 
 ```
 backend bridgelink
+    mode tcp
+    timeout check 5s
     option httpchk GET /api/health/ready
     http-check expect status 200
-    default-server check check-ssl verify none inter 10s timeout check 5s fall 3 rise 2
+    default-server check check-ssl verify none inter 10s fall 3 rise 2
     server bl1 10.0.0.11:8443
     server bl2 10.0.0.12:8443
 ```
 
+`mode tcp`, which the frontend needs too, passes the encrypted traffic through to BridgeLink.
 `verify none` accepts the self-signed certificate BridgeLink starts with; use `ca-file` once you have
 installed your own. Servers that share one database all stop being ready when that database is down.
 
@@ -973,9 +976,9 @@ default**:
   `/api/server/status`. Liveness restarts the pod, and a restart does not fix a database outage. It
   needs nothing in the image, so it works against any published tag.
 * **startup** and **readiness** (`null` by default for one pod, opt-in) `exec` the same probe the `HEALTHCHECK`
-  uses, which works with every BridgeLink version. They are off by default because that probe exists
-  only in images built from this repo at or after the change that added it, and any chart version can be installed against an older image tag
-  — so a default assuming a newer image would restart-loop those installs.
+  uses, which asks the right address for the BridgeLink version it runs beside. They are off by
+  default because that probe exists only in images built from this repo at or after the change that
+  added it, and any chart version can be installed against an older image tag — so a default assuming a newer image would restart-loop those installs.
   `values.yaml` carries the exact block to paste in, and the chart prints a reminder to verify your
   image when you enable them.
 

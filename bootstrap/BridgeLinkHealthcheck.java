@@ -51,7 +51,7 @@
  * Three traps in the status endpoint, all confirmed against a live server:
  *   1. It ALWAYS returns HTTP 200, with the status in the body — even when UNAVAILABLE. So
  *      fail-on-non-2xx (curl -f, or a Kubernetes httpGet probe) passes while the engine is down.
- *      The body must be parsed; that is the whole reason this class exists.
+ *      The body must be parsed.
  *   2. The body is NOT a bare integer. /server/status has no @Produces(TEXT_PLAIN) of its own, so
  *      it inherits the servlet interface's XML/JSON pair: "<int>0</int>" by default, or {"int":0}
  *      with Accept: application/json. Comparing the body to "0" never matches.
@@ -339,8 +339,8 @@ public final class BridgeLinkHealthcheck {
         // Required by default, and 400 without it: see trap 3 in the header comment. Ready does not
         // need it, but a version without Ready would then answer 400 there rather than 404.
         conn.setRequestProperty("X-Requested-With", "bridgelink-healthcheck");
-        // Must match the endpoint: see READY_ACCEPT, STATUS_ACCEPT and VERSION_ACCEPT. Not a preference: the wrong
-        // media type here is a 406, not a fallback.
+        // Must match the endpoint: see READY_ACCEPT, STATUS_ACCEPT and VERSION_ACCEPT. Not a
+        // preference: the wrong media type here is a 406, not a fallback.
         conn.setRequestProperty("Accept", accept);
         try {
             int code = conn.getResponseCode();
