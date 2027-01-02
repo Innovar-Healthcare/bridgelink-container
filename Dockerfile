@@ -141,18 +141,17 @@ USER bridgelink
 # Readiness probe (IRT-2015, issue #38). Identical to the hardened image's: same class, same flags,
 # same thresholds. JSON exec form, so no shell is involved even though this image has one.
 #
-# It checks GET /api/server/status for status 0, NOT that port 8443 answers: the engine brings its
-# web server up before the engine and before the initial channel deploy, so a port check reports
-# healthy during precisely the window a dependent container must not start in. The endpoint also
-# returns HTTP 200 even when UNAVAILABLE, so the body has to be parsed.
+# It asks GET /api/health/ready, NOT whether port 8443 answers: BridgeLink brings its web server up
+# before the engine and before the initial channel deploy, so a port check reports healthy during
+# precisely the window a dependent container must not start in. On a BridgeLink version without that
+# address it reads GET /api/server/status instead.
 #
-# TWO PHASES: /status until the server first reports ready, then /api/server/version. /status leaks
-# one Jetty worker thread per request, permanently, whenever the database is unreachable (it blocks
-# in the pool checkout; a client-side timeout does not release it -- IRT-2018). Polling it every 15s
-# would leak ~240 threads/hour during an outage. Confining those calls to the pre-ready window,
-# where the database is necessarily up, avoids that. Consequence to know: after first-ready a
-# database outage leaves health green -- `depends_on: service_healthy` is a startup gate, which is
-# what it is used for. BL_HEALTH_ALWAYS_STATUS=true restores continuous checking and the leak.
+# TWO PHASES: that question until the server is first ready, then GET /api/server/version, which only
+# says that the server is still serving. Consequence to know: after the first success a database
+# outage leaves health green -- `depends_on: service_healthy` is a startup gate, which is what it is
+# used for. BL_HEALTH_ALWAYS_STATUS=true keeps asking the first question. Do not set it on a version
+# without /api/health/ready: reading the status holds one server thread per request, permanently,
+# while the database is unreachable.
 #
 # NOTE for existing users of this long-shipping image: it previously declared no healthcheck, so
 # compose `depends_on: {condition: service_healthy}` required your own `healthcheck:` block and now

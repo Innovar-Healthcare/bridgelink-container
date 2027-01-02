@@ -116,22 +116,21 @@ USER 65532
 # /bin/sh -c — there is no shell in this runtime, which is why the reporter's `curl -kf` healthcheck
 # could not work here and why the probe is Java.
 #
-# It checks GET /api/server/status for status 0, NOT that port 8443 answers: the engine brings its
-# web server up before the engine and before the initial channel deploy, so a port check reports
-# healthy during precisely the window a dependent container must not start in. The endpoint also
-# returns HTTP 200 even when UNAVAILABLE, so the body has to be parsed.
+# It asks GET /api/health/ready, NOT whether port 8443 answers: BridgeLink brings its web server up
+# before the engine and before the initial channel deploy, so a port check reports healthy during
+# precisely the window a dependent container must not start in. On a BridgeLink version without that
+# address it reads GET /api/server/status instead.
 #
-# TWO PHASES: /status until the server first reports ready, then /api/server/version. /status leaks
-# one Jetty worker thread per request, permanently, whenever the database is unreachable (it blocks
-# in the pool checkout; a client-side timeout does not release it -- IRT-2018). Polling it every 15s
-# would leak ~240 threads/hour during an outage. Confining those calls to the pre-ready window,
-# where the database is necessarily up, avoids that. Consequence to know: after first-ready a
-# database outage leaves health green -- `depends_on: service_healthy` is a startup gate, which is
-# what it is used for. BL_HEALTH_ALWAYS_STATUS=true restores continuous checking and the leak.
+# TWO PHASES: that question until the server is first ready, then GET /api/server/version, which only
+# says that the server is still serving. Consequence to know: after the first success a database
+# outage leaves health green -- `depends_on: service_healthy` is a startup gate, which is what it is
+# used for. BL_HEALTH_ALWAYS_STATUS=true keeps asking the first question. Do not set it on a version
+# without /api/health/ready: reading the status holds one server thread per request, permanently,
+# while the database is unreachable.
 #
 # start-period covers a cold first boot: database connect-with-retry, schema migration, extension
-# migration and the startup channel deploy all precede STATUS_OK. With interval+retries the real
-# unhealthy horizon is ~345s. Being generous costs only a slower first FAILURE report, whereas
+# migration and the startup channel deploy all come before the server is ready. With
+# interval+retries the real unhealthy horizon is ~345s. Being generous costs only a slower first FAILURE report, whereas
 # being tight turns a slow boot into a restart loop under Docker Swarm (plain docker never restarts
 # on unhealthy; Swarm does). Override per-service with `healthcheck: {disable: true}` in compose, or
 # `docker run --no-healthcheck`.
