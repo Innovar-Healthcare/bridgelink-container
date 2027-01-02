@@ -892,13 +892,13 @@ if docker inspect bl-pg --format '{{.State.Running}}' 2>/dev/null | grep -q true
   if wait_for_health bl-pg healthy 180; then
     ok "container reports healthy once the engine is ready"
 
-    # Phase switch: the marker is written on the first successful /status check.
+    # Phase switch: the marker is written the first time the server is ready.
     if wait_for_phase bl-pg version 90; then
       # Proves the marker was written and read back — on DHI that also proves /tmp is writable for
       # the hardened non-root UID, which is otherwise an untested assumption.
       ok "probe switched to the /version phase (marker written and honoured)"
     else
-      bad "probe never switched to the /version phase (still '$(health_phase bl-pg)') — the marker was not written or not read, so an outage would leak a thread per probe"
+      bad "probe never switched to the /version phase (still '$(health_phase bl-pg)') — the marker was not written or not read, so docker health would keep following the database, and before 27.1 an outage would leak a thread per probe"
       last_health_output bl-pg | sed 's/^/    last health output: /'
     fi
 

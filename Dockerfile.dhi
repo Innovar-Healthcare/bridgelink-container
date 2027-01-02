@@ -130,8 +130,8 @@ USER 65532
 #
 # start-period covers a cold first boot: database connect-with-retry, schema migration, extension
 # migration and the startup channel deploy all come before the server is ready. With
-# interval+retries the real unhealthy horizon is ~345s. Being generous costs only a slower first FAILURE report, whereas
-# being tight turns a slow boot into a restart loop under Docker Swarm (plain docker never restarts
+# interval+retries the real unhealthy horizon is ~345s. Being generous costs only a slower first
+# FAILURE report, whereas being tight turns a slow boot into a restart loop under Docker Swarm (plain docker never restarts
 # on unhealthy; Swarm does). Override per-service with `healthcheck: {disable: true}` in compose, or
 # `docker run --no-healthcheck`.
 HEALTHCHECK --interval=15s --timeout=5s --start-period=300s --retries=3 \
