@@ -305,7 +305,7 @@
           ]
         },
         "readinessProbe": {
-          "description": "Readiness probe for the BridgeLink container. Parses /api/server/status, since that endpoint returns HTTP 200 even when the engine is unavailable. Set to null to disable.",
+          "description": "Readiness probe for the BridgeLink container. In a cluster the default asks /api/health/ready through the image's own health check. Set to null to disable.",
           "required": [],
           "title": "readinessProbe",
           "type": [

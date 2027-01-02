@@ -172,6 +172,8 @@ spec:
         {{- if $cluster }}
         {{- $set := include "bridgelink.cluster.sharedEnv" . | fromJson }}
         {{- $_ := set $set "MP_SERVER_MESSAGERECOVERY_ENABLED" (include "bridgelink.cluster.recovery" .) }}
+        {{- /* Without it a pod whose database is down stays in the Service. A value of the user's wins. */}}
+        {{- $_ := set $set "BL_HEALTH_ALWAYS_STATUS" ((include "bridgelink.cluster.userEnv" (list . "BL_HEALTH_ALWAYS_STATUS") | fromJson).value | default "true") }}
         {{- range $key, $value := $set }}
         {{- if not (has $key $extra) }}
         {{- $_ := set $env $key $value }}

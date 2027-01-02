@@ -429,10 +429,15 @@ On every pod of a cluster the chart sets:
 | `MP_CONFIGURATIONMAP_LOCATION` | `database` | One configuration map for every pod |
 | `MP_EXTENSION_PROPERTIES_PROVIDER` | `database` | One set of plugin settings for every pod |
 | `MP_SERVER_MESSAGERECOVERY_ENABLED` | `false` | See [Message recovery](#message-recovery); you can turn it on |
+| `BL_HEALTH_ALWAYS_STATUS` | `true` | A pod that loses its database leaves the Service until the database is back |
 
 It also turns on the startup and readiness probes, which you can replace but not remove, and sets how
 pods stop:
 
+- **A pod that cannot reach its database leaves the Service, and is not restarted.** It comes back by
+  itself once the database does. The pods share one database, so when that database is down, all of
+  them leave and the Service refuses connections until it is back. The readiness probe asks
+  `/api/health/ready`, and the liveness probe does not depend on the database.
 - **A pod waits 10 seconds before it is told to stop**, so new connections go to the other pods before
   it closes its ports. It then has 120 seconds to stop. The wait needs Kubernetes 1.30 or later, on the
   nodes too. Before that there is no wait, and a few new connections can be refused each time a pod
@@ -1322,8 +1327,11 @@ The image reads:
   `blserver.vmoptions`, downloaded at every start to replace the image's copy. `MP_` variables
   still apply on top of it.
 - `ALLOW_INSECURE`: `"true"` skips certificate and hostname checks on every download above.
-- `BL_HEALTH_ALWAYS_STATUS`: `"true"` makes the readiness probe keep checking the server's status
-  after the first success. See the probe notes in `values.yaml` before you set it.
+- `BL_HEALTH_ALWAYS_STATUS`: `"true"` makes the image's own health check, which the readiness probe can
+  run, keep asking whether the server is ready after the first success. The chart sets it for a
+  cluster. For one pod, set it only on BridgeLink 27.1 or later; the probe notes in `values.yaml` say
+  why. From 27.1 a probe can also ask the server directly, at `/api/health/ready` for readiness and
+  `/api/health/alive` for liveness.
 - `MP_METRICS_EXPORTER_*`: the Metrics Exporter plugin's settings. Turn the plugin's port on,
   and set its port and token, with `bridgelink.metrics`; see [Metrics](#metrics).
 
