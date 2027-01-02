@@ -949,7 +949,7 @@ On a version before 27.1, three things to know if you check `/api/server/status`
 
 | Knob | Default | Notes |
 |---|---|---|
-| `BL_HEALTH_URL` | derived from `https.port` | Point the probe elsewhere (plain HTTP, another port, a context path). The probe then reads that address as `/api/server/status` on every check, so do not pin one of the `/api/health/` addresses. Otherwise `https.port` is read from `mirth.properties`, so `MP_HTTPS_PORT` is followed automatically. TLS verification is skipped only for a loopback host; for anything else set `BL_HEALTH_INSECURE=true` if the certificate is self-signed. |
+| `BL_HEALTH_URL` | derived from `https.port` | Point the probe elsewhere (plain HTTP, another port, a context path). The probe then reads that address as `/api/server/status` on every check, so do not pin one of the `/api/health/` addresses, and on any version each check during a database outage then holds a server thread, as described above. Otherwise `https.port` is read from `mirth.properties`, so `MP_HTTPS_PORT` is followed automatically. TLS verification is skipped only for a loopback host; for anything else set `BL_HEALTH_INSECURE=true` if the certificate is self-signed. |
 | `BL_HEALTH_ALWAYS_STATUS` | unset | `true` keeps asking whether the server is ready after the first success, so health follows the database. Only for BridgeLink 27.1 or later; see above. |
 | `BL_HEALTH_MARKER` | `/tmp/.bridgelink-was-ready` | Where the first-ready marker is written. Container-local by design: a restart re-proves readiness from scratch. |
 | `--start-period` | `300s` | Covers a cold boot: database connect-with-retry, schema migration, extension migration and the startup deploy all come before the server is ready. Raise it for a large migration. |

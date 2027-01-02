@@ -433,6 +433,13 @@ if present "$README" "$WORK/render-bridgelink.yaml" "$WORK/cluster-bridgelink.ya
       --set-json "bridgelink.$place" > "$WORK/always-${place%%=*}.yaml" 2> "$WORK/always.err" \
       || bad "helm template fails for a cluster with BL_HEALTH_ALWAYS_STATUS in ${place%%=*}: $(cat "$WORK/always.err")"
   done
+  # And one whose owner turned it off, which the chart must leave off.
+  never='{"BL_HEALTH_ALWAYS_STATUS":"false"}' entry='[{"name":"BL_HEALTH_ALWAYS_STATUS","value":"false"}]'
+  for place in "environment=$never" "extraEnv=$entry"; do
+    helm template bridgelink "$CHART" "${SID_ARGS[@]}" "${OPTIONAL[@]}" "${CLUSTER[@]}" \
+      --set-json "bridgelink.$place" > "$WORK/never-${place%%=*}.yaml" 2> "$WORK/never.err" \
+      || bad "helm template fails for a cluster with BL_HEALTH_ALWAYS_STATUS off in ${place%%=*}: $(cat "$WORK/never.err")"
+  done
   py_check "$README" "$WORK" <<'PY'
 import re, sys, yaml
 
@@ -452,6 +459,8 @@ for render, want, what in (
         ("cluster-bridgelink", ["true"], "a cluster's pods keep following Ready"),
         ("always-environment", ["true"], "a cluster that already sets it in environment has it once"),
         ("always-extraEnv", ["true"], "a cluster that already sets it in extraEnv has it once"),
+        ("never-environment", ["false"], "a cluster that turns it off in environment keeps it off"),
+        ("never-extraEnv", ["false"], "a cluster that turns it off in extraEnv keeps it off"),
         ("render-bridgelink", [], "one pod does not keep following Ready unless it is asked to")):
     got = values(render)
     print(f"PASS: {what}" if got == want else f"FAIL: {what}: {NAME} is {got}, expected {want}")
