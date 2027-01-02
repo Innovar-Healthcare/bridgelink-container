@@ -13,6 +13,8 @@
 #     read with the values those steps give, so the pods can start;
 #   - the values under "Moving a cluster back to one pod" give one pod that keeps reading its plugin
 #     settings from the database, with the cluster's server ID, keystore and image;
+#   - both READMEs give the addresses of the Ready and Alive checks, and only a cluster's pods keep
+#     following Ready after the first success, as the chart README says;
 #   - the README in the packaged chart links the EKS example values file with a full URL, since a
 #     relative link leads nowhere outside GitHub;
 #   - the kubectl command that lists an install's resources asks for every kind the chart renders;
@@ -421,6 +423,45 @@ for name in ("cluster", "cluster-stopped"):
         print(f"FAIL: the {name} text lacks the keystore backup note or the message recovery warning")
 PY
 
+# ---- what a pod's readiness follows ------------------------------------------------------------
+info "What a pod's readiness follows after the first success"
+if present "$README" "$WORK/render-bridgelink.yaml" "$WORK/cluster-bridgelink.yaml"; then
+  # The same cluster, whose owner set the variable before the chart did, in each place it can go.
+  always='{"BL_HEALTH_ALWAYS_STATUS":"true"}' entry='[{"name":"BL_HEALTH_ALWAYS_STATUS","value":"true"}]'
+  for place in "environment=$always" "extraEnv=$entry"; do
+    helm template bridgelink "$CHART" "${SID_ARGS[@]}" "${OPTIONAL[@]}" "${CLUSTER[@]}" \
+      --set-json "bridgelink.$place" > "$WORK/always-${place%%=*}.yaml" 2> "$WORK/always.err" \
+      || bad "helm template fails for a cluster with BL_HEALTH_ALWAYS_STATUS in ${place%%=*}: $(cat "$WORK/always.err")"
+  done
+  py_check "$README" "$WORK" <<'PY'
+import re, sys, yaml
+
+readme, work = open(sys.argv[1], encoding="utf-8").read(), sys.argv[2]
+NAME = "BL_HEALTH_ALWAYS_STATUS"
+
+def values(render):
+    """What the BridgeLink container of a render sets the variable to, once per entry."""
+    with open(f"{work}/{render}.yaml", encoding="utf-8") as f:
+        pods = [d["spec"]["template"]["spec"] for d in yaml.safe_load_all(f) if d
+                and d["kind"] in ("Deployment", "StatefulSet") and d["metadata"]["name"].endswith("-bl")]
+    if len(pods) != 1:
+        return f"{len(pods)} BridgeLink workloads"
+    return [e.get("value") for e in pods[0]["containers"][0]["env"] if e["name"] == NAME]
+
+for render, want, what in (
+        ("cluster-bridgelink", ["true"], "a cluster's pods keep following Ready"),
+        ("always-environment", ["true"], "a cluster that already sets it in environment has it once"),
+        ("always-extraEnv", ["true"], "a cluster that already sets it in extraEnv has it once"),
+        ("render-bridgelink", [], "one pod does not keep following Ready unless it is asked to")):
+    got = values(render)
+    print(f"PASS: {what}" if got == want else f"FAIL: {what}: {NAME} is {got}, expected {want}")
+
+row = re.search(rf"^\| `{NAME}` \| `true` \|", readme, re.M)
+print("PASS: the chart README lists it with the settings a cluster gets" if row else
+      f"FAIL: the chart README does not list {NAME} as `true` in the table of settings a cluster gets")
+PY
+fi
+
 # ---- passages of the chart README --------------------------------------------------------------
 info "Passages of the chart README"
 if present "$README" "$MAIN_README"; then
@@ -459,6 +500,8 @@ upgrading = section("Upgrading")
 check("Upgrading", upgrading,
       {"the release that restricts weak and expired passwords (26.12)": r"26\.12", "the refusal (HTTP 403)": r"\b403\b",
        "a full link to the main README's section on it": LOGIN})
+check("the health checks", " ".join(text.split()),
+      {"the address of the Ready check": r"/api/health/ready\b", "the address of the Alive check": r"/api/health/alive\b"})
 if '<a name="default-admin-login"></a>' in main:
     print("PASS: the main README has the section those links go to")
 else:
@@ -551,8 +594,13 @@ result(wrong not in " ".join(lines), "it does not say the standard image ignores
 
 # Kubernetes probes.
 k8s = between(r"^### Kubernetes\n", r"^------------")
-stale = [s for s in ("readiness already removes the pod from the Service", "Readiness still uses the status body") if s in k8s]
-lacks = [k for k, rx in {"a cluster's probes": r"(?i)\bcluster\b", "BL_HEALTH_ALWAYS_STATUS": r"BL_HEALTH_ALWAYS_STATUS"}.items()
+# The last two were true of every pod before a cluster's pods followed Ready.
+stale = [s for s in ("readiness already removes the pod from the Service", "Readiness still uses the status body",
+                     "Readiness checks the status only until the server has first been ready, like the `HEALTHCHECK`. After "
+                     "that, **a database outage does not take the pod out of the Service**",
+                     "makes readiness follow the database again, and leaks a server thread per probe during an outage") if s in k8s]
+lacks = [k for k, rx in {"a cluster's probes": r"(?i)\bcluster\b", "BL_HEALTH_ALWAYS_STATUS": r"BL_HEALTH_ALWAYS_STATUS",
+                              "/api/health/ready": r"/api/health/ready\b", "/api/health/alive": r"/api/health/alive\b"}.items()
          if not re.search(rx, k8s)]
 result(k8s and not stale and not lacks, "the Kubernetes section covers a cluster's probes and what readiness checks after the first success",
        f"the Kubernetes section still says {stale}, and does not give {lacks}")
