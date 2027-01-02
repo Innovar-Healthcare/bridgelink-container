@@ -1,6 +1,6 @@
 # bridgelink
 
-![Version: 0.14.4](https://img.shields.io/badge/Version-0.14.4-informational?style=flat-square)
+![Version: 0.14.5](https://img.shields.io/badge/Version-0.14.5-informational?style=flat-square)
 ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square)
 ![AppVersion: 26.9.0](https://img.shields.io/badge/AppVersion-26.9.0-informational?style=flat-square)
 
@@ -41,7 +41,7 @@ SERVER_ID=$(uuidgen | tr '[:upper:]' '[:lower:]')
 echo "$SERVER_ID"
 
 # Install the chart
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.4 \
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.5 \
   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID"
 ```
 
@@ -63,7 +63,7 @@ bridgelink:
 ```
 
 ```bash
-helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.4 -f values.yaml
+helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.5 -f values.yaml
 ```
 
 ### From a checkout
@@ -236,7 +236,7 @@ helm uninstall bridgelink
 > release's BridgeLink service:
 >
 > ```bash
-> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.4 \
+> helm install bridgelink oci://ghcr.io/innovar-healthcare/charts/bridgelink --version 0.14.5 \
 >   --set-string bridgelink.environment.SERVER_ID="$SERVER_ID" \
 >   --set webadmin.enabled=true --set webadmin.acceptLicense=true
 > ```
@@ -431,10 +431,15 @@ On every pod of a cluster the chart sets:
 | `MP_CONFIGURATIONMAP_LOCATION` | `database` | One configuration map for every pod |
 | `MP_EXTENSION_PROPERTIES_PROVIDER` | `database` | One set of plugin settings for every pod |
 | `MP_SERVER_MESSAGERECOVERY_ENABLED` | `false` | See [Message recovery](#message-recovery); you can turn it on |
+| `BL_HEALTH_ALWAYS_STATUS` | `true` | A pod that loses its database leaves the Service until the database is back |
 
 It also turns on the startup and readiness probes, which you can replace but not remove, and sets how
 pods stop:
 
+- **A pod that cannot reach its database leaves the Service, and is not restarted.** It comes back by
+  itself once the database does. The pods share one database, so when that database is down, all of
+  them leave and the Service refuses connections until it is back. The readiness probe asks
+  `/api/health/ready`, and the liveness probe does not depend on the database.
 - **A pod waits 10 seconds before it is told to stop**, so new connections go to the other pods before
   it closes its ports. It then has 120 seconds to stop. The wait needs Kubernetes 1.30 or later, on the
   nodes too. Before that there is no wait, and a few new connections can be refused each time a pod
@@ -1333,7 +1338,7 @@ not apply.
 | bridgelink.listenerService.loadBalancerClass | string | `""` | Load balancer class for the listener Service. Used only when `type` is LoadBalancer. |
 | bridgelink.listenerService.loadBalancerSourceRanges | list | `[]` | Client CIDRs allowed to reach the listener load balancer. Used only when `type` is LoadBalancer. |
 | bridgelink.listenerService.type | string | `"ClusterIP"` | Service type for the listener Service: ClusterIP, NodePort or LoadBalancer |
-| bridgelink.livenessProbe | object | `{"failureThreshold":3,"httpGet":{"httpHeaders":[{"name":"X-Requested-With","value":"kube-probe"}],"path":"/api/server/version","port":"https","scheme":"HTTPS"},"periodSeconds":20,"timeoutSeconds":5}` | Liveness probe. Enabled by default: it is a plain HTTPS GET and works against any image. Restarts the pod only when the API stops answering at all.  Deliberately /api/server/version, NOT /api/server/status. When the database goes away, getStatus() calls isDatabaseRunning() -> testDatabase(), which blocks on the connection pool, so /status does not return UNAVAILABLE — it HANGS (measured: no response in 10s, while /version answered 200 in 73ms on the same server; tracked as a Core defect). A liveness probe pointed at /status would therefore time out and restart the pod after failureThreshold x periodSeconds of any database outage, which is exactly what liveness must not do: a restart does not fix a database. /version reads an in-memory value and needs no authentication (@DontCheckAuthorized), so it answers iff the JVM and Jetty are actually serving.  kubelet does not verify the certificate on an HTTPS probe, so the self-signed keystore needs no configuration. The X-Requested-With header is required (server.api.require-requested-with, default true) — without it the endpoint returns HTTP 400 even though it needs no authentication. |
+| bridgelink.livenessProbe | object | `{"failureThreshold":3,"httpGet":{"httpHeaders":[{"name":"X-Requested-With","value":"kube-probe"}],"path":"/api/server/version","port":"https","scheme":"HTTPS"},"periodSeconds":20,"timeoutSeconds":5}` | Liveness probe. Enabled by default: it is a plain HTTPS GET and works against any image. Restarts the pod only when the API stops answering at all.  Deliberately /api/server/version, NOT /api/server/status or /api/health/ready. Those two follow the database, and a restart does not fix a database: /status hangs during an outage (measured: no response in 10s, while /version answered 200 in 73ms on the same server) and /api/health/ready answers 503, so either would restart the pod after failureThreshold x periodSeconds. /version reads an in-memory value and needs no authentication, so it answers only while the server is serving. /api/health/alive does the same on 27.1 and later and needs no header. It is not the default because an older image answers 404 there, which would restart its pod in a loop.  kubelet does not verify the certificate on an HTTPS probe, so the self-signed keystore needs no configuration. The X-Requested-With header is required (server.api.require-requested-with, default true) — without it the endpoint returns HTTP 400 even though it needs no authentication. |
 | bridgelink.metrics.enabled | bool | `false` | Turn on the plugin's metrics port, add it to the BridgeLink container as `metrics`, and create the `<fullname>-metrics` Service. Changes the pod, so BridgeLink restarts on upgrade. |
 | bridgelink.metrics.port | int | `9140` | Port the plugin listens on, used as the container port and the Service port. Must not be 8443, 8080 or an `extraPorts` port. Set it here, not with `MP_METRICS_EXPORTER_PORT` in `extraEnv`. |
 | bridgelink.metrics.service.annotations | object | `{}` | Annotations for the metrics Service. The Service is always ClusterIP. |
@@ -1353,7 +1358,7 @@ not apply.
 | bridgelink.podAnnotations | object | `{}` | Extra annotations for the BridgeLink pod |
 | bridgelink.podLabels | object | `{}` | Extra labels for the BridgeLink pod. The chart's selector labels (`app`, `app.kubernetes.io/name`, `app.kubernetes.io/instance`) cannot be changed and are ignored here. |
 | bridgelink.podSecurityContext | object | `{"fsGroupChangePolicy":"OnRootMismatch","runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}}` | Pod security context. `runAsUser`, `runAsGroup` and `fsGroup` default to the two values above and can be overridden here. The defaults meet the Kubernetes "restricted" Pod Security Standard; set one of the keys below to `null` to remove it. |
-| bridgelink.readinessProbe | string | `nil` | Readiness probe. On in a cluster; otherwise disabled by default for the same reason as startupProbe; see above. Note that until you enable it, a pod is considered Ready as soon as its container is running, which means Service traffic can reach BridgeLink while the engine is still deploying channels. |
+| bridgelink.readinessProbe | string | `nil` | Readiness probe. On in a cluster; otherwise disabled by default for the same reason as startupProbe; see above. Note that until you enable it, a pod is considered Ready as soon as its container is running, which means Service traffic can reach BridgeLink while the engine is still deploying channels. In a cluster, a pod that loses its database leaves the Service, without a restart, until it is back. |
 | bridgelink.replicaCount | int | `1` | Number of BridgeLink pods. More than 1 needs `cluster.enabled`; without it, an upgrade stops the old pod before starting the new one (`strategy: Recreate`). 0 stops BridgeLink. |
 | bridgelink.resources.limits.cpu | string | `"2000m"` | CPU limit for BridgeLink pods |
 | bridgelink.resources.limits.memory | string | `"2Gi"` | Memory limit for BridgeLink pods |
@@ -1437,8 +1442,11 @@ The image reads:
   `blserver.vmoptions`, downloaded at every start to replace the image's copy. `MP_` variables
   still apply on top of it.
 - `ALLOW_INSECURE`: `"true"` skips certificate and hostname checks on every download above.
-- `BL_HEALTH_ALWAYS_STATUS`: `"true"` makes the readiness probe keep checking the server's status
-  after the first success. See the probe notes in `values.yaml` before you set it.
+- `BL_HEALTH_ALWAYS_STATUS`: `"true"` makes the image's own health check, which the readiness probe can
+  run, keep asking whether the server is ready after the first success. The chart sets it for a
+  cluster. For one pod, set it only on BridgeLink 27.1 or later; the probe notes in `values.yaml` say
+  why. From 27.1 a probe can also ask the server directly, at `/api/health/ready` for readiness and
+  `/api/health/alive` for liveness.
 - `MP_METRICS_EXPORTER_*`: the Metrics Exporter plugin's settings. Turn the plugin's port on,
   and set its port and token, with `bridgelink.metrics`; see [Metrics](#metrics).
 

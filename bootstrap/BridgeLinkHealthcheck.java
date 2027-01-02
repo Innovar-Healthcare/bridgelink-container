@@ -14,50 +14,44 @@
  *
  * What it checks, and why the obvious check is wrong:
  *
- *   GET /api/server/status  ->  0 OK | 1 UNAVAILABLE | 2 ENGINE_STARTING | 3 INITIAL_DEPLOY
- *
- * Mirth.java starts the web server BEFORE the engine and before the initial channel deploy, so
+ * BridgeLink starts its web server BEFORE the engine and before the initial channel deploy, so
  * port 8443 completes a TLS handshake and serves the web root throughout startup. A port or
  * web-root check therefore reports healthy during precisely the window a dependent container
- * (config loader, CLI script) must not run in. Only status 0 means the database is reachable,
- * the engine is running and the startup deploy has finished.
+ * (config loader, CLI script) must not run in. So the server has to be asked:
  *
- * TWO PHASES, and the reason is a resource leak rather than efficiency (IRT-2015 / IRT-2018):
+ *   until the first success:  GET /api/health/ready    -- started, deployed, database reachable?
+ *   after the first success:  GET /api/server/version  -- is the process still serving?
  *
- *   before first success:  GET /api/server/status   -- is the engine actually ready?
- *   after  first success:  GET /api/server/version  -- is the process still serving?
+ * Ready answers 200 or 503 within about 2 seconds, whatever the database does, and costs the server
+ * nothing extra during an outage. The code alone is the answer.
  *
- * /api/server/status leaks one Jetty worker thread per request, permanently, whenever the database
- * is unreachable. getStatus() blocks in the Hikari pool checkout and the thread never unwinds; a
- * client-side timeout does not release it. Measured: 20 requests with postgres stopped left 19 extra
- * threads named "ConfigurationServlet Thread (Get status)", still held after 90s idle, while 20
- * requests to /version cost nothing. A HEALTHCHECK polling /status every 15s therefore leaks ~240
- * threads/hour during an outage and eventually kills the JVM -- worst possible moment for the
- * server to also run out of threads.
+ * After the first success the container stops following the database, so an outage leaves docker
+ * health green. That is how docker health is consumed: `depends_on: condition: service_healthy` is
+ * a startup gate, and restarting BridgeLink does not bring its database back.
  *
- * Polling /status only until the server first reports ready confines those requests to a window in
- * which the database was reachable when 8443 opened (Mirth.java exits before startWebServer() if the
- * connection retries are exhausted). Measured with the database up: no per-request retention, only
- * ordinary Jetty pool elasticity that unwinds on idle.
+ * Set BL_HEALTH_ALWAYS_STATUS=true to keep asking Ready, so that health follows the database down
+ * and up again. The Helm chart sets it for a cluster, where an unready pod leaves the Service and
+ * is not restarted.
  *
- * This is a confinement, not a cure. A database that dies BETWEEN the port opening and status 0 --
- * mid-migration, or mid initial deploy -- leaves this probe polling a blocked endpoint at the
- * HEALTHCHECK interval, and plain docker never restarts an unhealthy container. Narrow window,
- * accepted residual; the cure is the server-side fix.
+ * A BRIDGELINK VERSION WITHOUT READY answers 404 there, and is asked its status instead:
  *
- * What this deliberately gives up: after first-ready the container stops reporting engine state, so
- * a later database outage leaves docker health green. That is the right trade for how docker health
- * is actually consumed -- `depends_on: condition: service_healthy` is a startup gate -- and it is
- * the same reasoning that points the chart's liveness probe at /version. Readiness that keeps
- * tracking engine state needs the Core fix in IRT-2018 first.
+ *   GET /api/server/status  ->  0 OK | 1 UNAVAILABLE | 2 ENGINE_STARTING | 3 INITIAL_DEPLOY
  *
- * Set BL_HEALTH_ALWAYS_STATUS=true to poll /status every time regardless. That restores continuous
- * engine-state reporting AND the leak; only use it against a server carrying the IRT-2018 fix.
+ * Only status 0 means the database is reachable, the engine is running and the startup deploy has
+ * finished. That call has a cost Ready does not have: it holds one web server thread per request,
+ * permanently, whenever the database is unreachable, and a client-side timeout does not release it.
+ * Measured: 20 requests with postgres stopped left 19 extra threads, still held after 90s idle,
+ * while 20 requests to /version cost nothing. Asking the status only until the first success
+ * confines those requests to a window in which the database was reachable when 8443 opened
+ * (BridgeLink exits before it starts the web server if its connection retries are exhausted). A
+ * database that dies between the port opening and status 0 still leaves this probe asking a blocked
+ * address at the HEALTHCHECK interval, and on such a version BL_HEALTH_ALWAYS_STATUS=true does so
+ * in every outage: about 240 threads an hour at the default interval.
  *
  * Three traps in the status endpoint, all confirmed against a live server:
  *   1. It ALWAYS returns HTTP 200, with the status in the body — even when UNAVAILABLE. So
  *      fail-on-non-2xx (curl -f, or a Kubernetes httpGet probe) passes while the engine is down.
- *      The body must be parsed; that is the whole reason this class exists.
+ *      The body must be parsed.
  *   2. The body is NOT a bare integer. /server/status has no @Produces(TEXT_PLAIN) of its own, so
  *      it inherits the servlet interface's XML/JSON pair: "<int>0</int>" by default, or {"int":0}
  *      with Accept: application/json. Comparing the body to "0" never matches.
@@ -88,14 +82,16 @@ public final class BridgeLinkHealthcheck {
     static final String HOME            = env("BL_HOME", "/opt/bridgelink");
     static final Path   PROPERTIES_FILE = Paths.get(HOME, "conf", "mirth.properties");
     static final String DEFAULT_PORT    = "8443";
+    static final String READY_PATH      = "/api/health/ready";
     static final String STATUS_PATH     = "/api/server/status";
     static final String VERSION_PATH    = "/api/server/version";
 
-    /* Accept follows the PATH, not preference: these two endpoints publish different media types and
-     * Jersey answers 406 for the wrong one. /status is @Produces(XML, JSON) and 406s on text/plain;
-     * /version is @Produces(TEXT_PLAIN) and 406s on application/json. Sending one header for both
-     * silently broke the whole post-ready phase (measured: HTTP 406 on every probe once the marker
-     * was written), so keep these paired with their paths. */
+    /* Accept follows the PATH, not preference: these endpoints publish different media types and
+     * the server answers 406 for the wrong one. /status is XML or JSON and 406s on text/plain;
+     * /version is text/plain and 406s on application/json. Sending one header for both silently broke
+     * the whole phase after the first success (measured: HTTP 406 on every probe once the marker was
+     * written), so keep these paired with their paths. */
+    static final String READY_ACCEPT    = "text/plain, */*";
     static final String STATUS_ACCEPT   = "application/json";
     static final String VERSION_ACCEPT  = "text/plain, */*";
 
@@ -116,15 +112,20 @@ public final class BridgeLinkHealthcheck {
      * connect + (reads x timeout) — well past 5s, at which point docker records ITS kill message
      * and the probe's own reason is lost.
      *
-     * Sized so the WHOLE PROCESS fits in 5s, JVM startup included (~0.3-0.5s, more on a loaded
-     * node). A single read can still overshoot the deadline by up to READ_SLICE_MS, since a read
-     * already in flight cannot be shortened — hence the slice cap rather than one 3s read timeout.
-     * Worst case ~= 0.5 + 3.0 + 1.0 = 4.5s. Measured against a server trickling one byte every
-     * 1.5s forever: 3s, exit 1, reason recorded. */
+     * One deadline covers every request of a run. A read already in flight cannot be shortened, so a
+     * read can overshoot the deadline by up to its own limit, and Ready's is long enough to break
+     * docker's 5s. So a last resort stands behind it: HALT_MS after main starts, the process says so
+     * and ends, whatever it is waiting for. Worst case ~= 0.5 (JVM startup, more on a loaded node)
+     * + 4.0 = 4.5s. */
     static final int BUDGET_MS = 3000;
 
-    /* Per-read ceiling. On loopback a 9-byte body needs microseconds; 1s is already pathological,
-     * and bounding it is what keeps the last read from pushing the total past docker's timeout. */
+    static final int HALT_MS = 4000;
+
+    /* Per-read ceiling for Ready, which takes up to 2s to answer when the database hangs. */
+    static final int READY_READ_MS = 2500;
+
+    /* Per-read ceiling for the other addresses. On loopback a 9-byte body needs microseconds; 1s is
+     * already pathological. */
     static final int READ_SLICE_MS = 1000;
 
     /* Bounds the read on a server that answers the socket but streams nothing useful. The real
@@ -133,51 +134,113 @@ public final class BridgeLinkHealthcheck {
 
     static final int STATUS_OK = 0;
 
+    /* The address being asked, for the lines that report no answer. */
+    private static volatile String asking = "";
+
+    /** What one run decided, and the line that says why. */
+    static final class Verdict {
+        final boolean healthy; final String message;
+        private Verdict(boolean healthy, String message) { this.healthy = healthy; this.message = message; }
+
+        static Verdict healthy(String url, String reason) {
+            return new Verdict(true, "healthy: " + url + " -> " + reason);
+        }
+
+        static Verdict unhealthy(String url, String reason, String body) {
+            return new Verdict(false, "unhealthy: " + url + " -> " + reason
+                    + (body != null && !body.isEmpty() ? " [body: " + trim(body) + "]" : ""));
+        }
+    }
+
     public static void main(String[] args) {
-        // A pinned BL_HEALTH_URL stays in status-parsing mode. Phase-switching a fixed URL is
-        // incoherent: pinned to a /version-style path the pre-ready phase would send
-        // Accept: application/json to a TEXT_PLAIN endpoint and 406 forever (never reaching ready),
-        // and pinned to a /status path the post-ready phase would judge only the HTTP code, so
-        // UNAVAILABLE would read as healthy. If you pin the URL, you own which endpoint it is.
-        boolean liveOnly = !isSet(System.getenv("BL_HEALTH_URL")) && !ALWAYS_STATUS && wasReady();
-        String url = targetUrl(liveOnly ? VERSION_PATH : STATUS_PATH);
+        // A pinned BL_HEALTH_URL is always read as a status address. Choosing between addresses makes
+        // no sense for a fixed one: judged by its HTTP code alone, a pinned status address would read
+        // as healthy while UNAVAILABLE. If you pin the URL, you own which endpoint it is.
+        String pinned = System.getenv("BL_HEALTH_URL");
+        asking = isSet(pinned) ? pinned : serverAddress();
+        haltAfterLimit();
+
+        Verdict verdict;
         try {
-            Response resp = get(url, liveOnly ? VERSION_ACCEPT : STATUS_ACCEPT);
-            if (liveOnly) {
-                // Post-ready phase: /version is a static in-memory value, so a 200 is the whole
-                // signal. Nothing to parse, and nothing that can touch the database.
-                if (resp.code == 200) {
-                    System.out.println("healthy: " + url + " -> HTTP 200 (serving; engine state not"
-                            + " re-checked after first ready — see BL_HEALTH_ALWAYS_STATUS)");
-                    System.exit(0);
-                }
-                fail(url, "HTTP " + resp.code + " (expected 200)", resp.body);
-                return;
-            }
-            Integer status = parseStatus(resp.body);
-            if (resp.code != 200) {
-                fail(url, "HTTP " + resp.code + " (expected 200)", resp.body);
-            } else if (status == null) {
-                fail(url, "could not parse a status code from the response body", resp.body);
-            } else if (status != STATUS_OK) {
-                fail(url, "server status " + status + " (" + describe(status) + "), not 0 (OK)", resp.body);
-            } else {
-                markReady();
-                System.out.println("healthy: " + url + " -> status 0 (OK)");
-                System.exit(0);
-            }
+            long deadline = System.nanoTime() + BUDGET_MS * 1_000_000L;
+            verdict = isSet(pinned) ? decideByStatus(pinned, deadline)
+                    : decide(serverAddress(), ALWAYS_STATUS, deadline);
         } catch (Exception e) {
             // Connection refused / TLS failure / timeout: not yet listening, or wedged.
-            fail(url, e.getClass().getSimpleName() + ": " + e.getMessage(), null);
+            verdict = Verdict.unhealthy(asking, e.getClass().getSimpleName() + ": " + e.getMessage(), null);
         }
+        // Docker keeps this line in .State.Health, healthy or not
+        System.out.println(verdict.message);
+        System.exit(verdict.healthy ? 0 : 1);
+    }
+
+    /** Ends the process with a reason of its own before docker ends it without one. See BUDGET_MS. */
+    private static void haltAfterLimit() {
+        Thread thread = new Thread(() -> {
+            try {
+                Thread.sleep(HALT_MS);
+            } catch (InterruptedException e) {
+                return;
+            }
+            System.out.println("unhealthy: " + asking + " -> no answer within " + HALT_MS / 1000 + " s");
+            System.out.flush();
+            // halt, not exit: exit could wait for whatever is stuck
+            Runtime.getRuntime().halt(1);
+        }, "healthcheck-limit");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    /**
+     * Asks the server at {@code base}, such as https://127.0.0.1:8443, in the order the header comment
+     * gives. All requests share the deadline, a System.nanoTime() value. Throws when nothing answers.
+     */
+    static Verdict decide(String base, boolean alwaysStatus, long deadline) throws Exception {
+        if (!alwaysStatus && wasReady()) {
+            String url = base + VERSION_PATH;
+            // /version is a static in-memory value, so a 200 is the whole signal. Nothing to parse,
+            // and nothing that can touch the database.
+            Response resp = get(url, VERSION_ACCEPT, deadline, READ_SLICE_MS);
+            return resp.code == 200
+                    ? Verdict.healthy(url, "HTTP 200 (serving; the database is not re-checked after the"
+                            + " first success, see BL_HEALTH_ALWAYS_STATUS)")
+                    : Verdict.unhealthy(url, "HTTP " + resp.code + " (expected 200)", resp.body);
+        }
+
+        String url = base + READY_PATH;
+        Response resp = get(url, READY_ACCEPT, deadline, READY_READ_MS);
+        if (resp.code == 200) {
+            markReady();
+            return Verdict.healthy(url, "HTTP 200 (ready)");
+        }
+        if (resp.code == 404) {
+            return decideByStatus(base + STATUS_PATH, deadline);
+        }
+        return Verdict.unhealthy(url, "HTTP " + resp.code + " (expected 200)", resp.body);
+    }
+
+    /** For a BridgeLink version without Ready, and for a pinned BL_HEALTH_URL. */
+    static Verdict decideByStatus(String url, long deadline) throws Exception {
+        Response resp = get(url, STATUS_ACCEPT, deadline, READ_SLICE_MS);
+        if (resp.code != 200) {
+            return Verdict.unhealthy(url, "HTTP " + resp.code + " (expected 200)", resp.body);
+        }
+        Integer status = parseStatus(resp.body);
+        if (status == null) {
+            return Verdict.unhealthy(url, "could not parse a status code from the response body", resp.body);
+        }
+        if (status != STATUS_OK) {
+            return Verdict.unhealthy(url, "server status " + status + " (" + describe(status) + "), not 0 (OK)", resp.body);
+        }
+        markReady();
+        return Verdict.healthy(url, "status 0 (OK)");
     }
 
     static boolean wasReady() {
         try {
             return Files.isRegularFile(READY_MARKER);
         } catch (Exception e) {
-            // Unreadable marker: stay in the /status phase. Costs correctness of the leak avoidance
-            // rather than correctness of the verdict, which is the safer way round.
+            // Unreadable marker: ask whether the server is ready, which is never wrong, only stricter.
             return false;
         }
     }
@@ -187,18 +250,11 @@ public final class BridgeLinkHealthcheck {
             Files.writeString(READY_MARKER, "ready\n", StandardCharsets.ISO_8859_1);
         } catch (Exception e) {
             // Non-fatal: the probe still reported the right answer, it just cannot remember it, so
-            // the next run polls /status again. Say so rather than failing silently.
-            System.out.println("note: could not write " + READY_MARKER + " (" + e + ") — will keep"
-                    + " polling " + STATUS_PATH + ", which leaks a thread per call during a database"
-                    + " outage");
+            // the next run asks whether the server is ready again. Say so rather than failing silently.
+            System.out.println("note: could not write " + READY_MARKER + " (" + e + "), so this"
+                    + " container keeps following its database, and on a BridgeLink version without "
+                    + READY_PATH + " each check during a database outage holds a server thread");
         }
-    }
-
-    /** Everything unhealthy exits 1, having said why — docker inspect .State.Health keeps this. */
-    static void fail(String url, String reason, String body) {
-        System.out.println("unhealthy: " + url + " -> " + reason
-                + (body != null && !body.isEmpty() ? " [body: " + trim(body) + "]" : ""));
-        System.exit(1);
     }
 
     static String describe(int status) {
@@ -214,16 +270,12 @@ public final class BridgeLinkHealthcheck {
     // ---- target ---------------------------------------------------------------------------------
 
     /**
-     * BL_HEALTH_URL wins outright (lets an operator point the probe at http, another host, or a
-     * non-default context path). Setting it also disables phase-switching — see main() — so the URL
-     * must be a status-shaped endpoint whose body carries the code, and the thread-leak caveat then
-     * belongs to whoever pinned it. Otherwise track https.port out of mirth.properties, since
-     * MP_HTTPS_PORT can move it and a hardcoded 8443 would probe a closed port forever.
+     * Tracks https.port out of mirth.properties, since MP_HTTPS_PORT can move it and a hardcoded 8443
+     * would probe a closed port forever. BL_HEALTH_URL replaces this (http, another host, or a
+     * non-default context path); see main().
      */
-    static String targetUrl(String path) {
-        String override = System.getenv("BL_HEALTH_URL");
-        if (isSet(override)) return override;
-        return "https://127.0.0.1:" + readProperty("https.port", DEFAULT_PORT) + path;
+    static String serverAddress() {
+        return "https://127.0.0.1:" + readProperty("https.port", DEFAULT_PORT);
     }
 
     /**
@@ -268,8 +320,8 @@ public final class BridgeLinkHealthcheck {
      * java.net.http.HttpClient, whose hostname check cannot be disabled through an SSLContext (see
      * the note on ALLOW_INSECURE in BridgeLinkBootstrap).
      */
-    static Response get(String url, String accept) throws Exception {
-        long deadline = System.nanoTime() + BUDGET_MS * 1_000_000L;
+    static Response get(String url, String accept, long deadline, int readLimitMs) throws Exception {
+        asking = url;
         URL target = new URL(url);
         HttpURLConnection conn = (HttpURLConnection) target.openConnection();
         if (conn instanceof HttpsURLConnection) {
@@ -282,12 +334,13 @@ public final class BridgeLinkHealthcheck {
         }
         conn.setRequestMethod("GET");
         conn.setConnectTimeout(remainingMs(deadline));
-        conn.setReadTimeout(Math.min(remainingMs(deadline), READ_SLICE_MS));
+        conn.setReadTimeout(Math.min(remainingMs(deadline), readLimitMs));
         conn.setInstanceFollowRedirects(false);
-        // Required by default, and 400 without it — see trap 3 in the header comment.
+        // Required by default, and 400 without it: see trap 3 in the header comment. Ready does not
+        // need it, but a version without Ready would then answer 400 there rather than 404.
         conn.setRequestProperty("X-Requested-With", "bridgelink-healthcheck");
-        // Must match the endpoint — see STATUS_ACCEPT / VERSION_ACCEPT. Not a preference: the wrong
-        // media type here is a 406, not a fallback.
+        // Must match the endpoint: see READY_ACCEPT, STATUS_ACCEPT and VERSION_ACCEPT. Not a
+        // preference: the wrong media type here is a 406, not a fallback.
         conn.setRequestProperty("Accept", accept);
         try {
             int code = conn.getResponseCode();
