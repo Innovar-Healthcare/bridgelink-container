@@ -855,34 +855,58 @@ Both images declare a `HEALTHCHECK`, so `docker ps` shows a health column and Co
 
 ### What it checks, and why not the port
 
-The probe runs in two phases:
+BridgeLink 27.1 and later answer two health checks, over HTTPS on the same port as the API:
 
-| Phase | Endpoint | Passes when |
+| Address | Answers | Use it for |
 |---|---|---|
-| Until the server is first ready | `/api/server/status` | body says status **0** |
+| `GET /api/health/ready` | `200` with the body `ready`, or `503` with `not ready` | Deciding whether to send this server traffic |
+| `GET /api/health/alive` | `200` with the body `alive` while the server can answer requests | Deciding whether to restart it |
+
+Neither needs a sign-in or any header, and neither says anything else about the server.
+
+**Ready** means the server has started, its startup deploy has finished and its main database answers.
+It answers within about 2 seconds even when the database hangs, and however long an outage lasts it
+uses one thread and one database connection in all. Each server holds that connection open from the
+first time it is asked, so allow for one more per server in your database's limit. Ready does **not**
+say that every channel deployed or started, that the database accepts writes, or that a separate
+read-only database is up. With embedded Derby it says only that the database is open.
+
+**Alive** never touches the database.
+
+The image's `HEALTHCHECK` runs in two phases:
+
+| Phase | Address | Passes when |
+|---|---|---|
+| Until the server is first ready | `/api/health/ready` | HTTP **200** |
 | Once it has been ready | `/api/server/version` | HTTP **200** |
 
-The first phase is the readiness gate. The second is a liveness check, and exists because
-`/api/server/status` **leaks one server thread per request while the database is unreachable** — it
-blocks in the connection-pool checkout and a client-side timeout does not release it. Polling it
-every 15s would strand roughly 240 threads an hour during an outage and eventually exhaust the JVM,
-at the worst possible moment. Restricting those calls to the pre-ready window removes that for the
-case that matters — an outage after startup — because the server does not open port 8443 at all until
-it has reached the database.
+So **after the container has once been ready, a database outage does not mark it unhealthy.**
+`depends_on: condition: service_healthy` is a startup gate, and restarting BridgeLink does not bring
+its database back. Set `BL_HEALTH_ALWAYS_STATUS=true` to keep asking Ready on every check instead: the
+container is then unhealthy during an outage and healthy again after it. Under Docker Swarm, which
+restarts unhealthy containers, that means a restart during an outage.
 
-One residual case remains, deliberately: a database that dies *between* the port opening and the
-server reporting ready (mid-migration, or mid initial deploy) leaves the probe polling a blocked
-endpoint, and plain `docker` never restarts an unhealthy container. That window is narrow and a
-server in it is usually not recoverable anyway, but it is a confinement rather than a cure.
+#### A load balancer in front of BridgeLink
 
-The consequence, stated plainly: **after the container has once been ready, a database outage no
-longer marks it unhealthy.** That is the right trade for how this is consumed —
-`depends_on: condition: service_healthy` is a startup gate — and it matches why the Helm chart's
-liveness probe also avoids `/status`. Set `BL_HEALTH_ALWAYS_STATUS=true` to check engine state on
-every probe instead, accepting the leak; do that only against a server carrying the fix for the
-underlying issue.
+Point the load balancer's health check at `/api/health/ready`, and give it a timeout of 5 seconds. For
+example, in HAProxy:
 
-The status codes the first phase reads:
+```
+backend bridgelink
+    option httpchk GET /api/health/ready
+    http-check expect status 200
+    default-server check check-ssl verify none inter 10s timeout check 5s fall 3 rise 2
+    server bl1 10.0.0.11:8443
+    server bl2 10.0.0.12:8443
+```
+
+`verify none` accepts the self-signed certificate BridgeLink starts with; use `ca-file` once you have
+installed your own. Servers that share one database all stop being ready when that database is down.
+
+#### BridgeLink versions before 27.1
+
+These do not have the two addresses. The `HEALTHCHECK` notices, because the server answers `404`, and
+in the first phase reads `/api/server/status` instead, which passes on status **0**:
 
 | Code | Meaning |
 |---|---|
@@ -890,6 +914,15 @@ The status codes the first phase reads:
 | `1` | UNAVAILABLE — database or engine not running |
 | `2` | ENGINE_STARTING |
 | `3` | INITIAL_DEPLOY — engine up, startup channels still deploying |
+
+On these versions **do not set `BL_HEALTH_ALWAYS_STATUS=true`**. `/api/server/status` holds one server
+thread per request for good while the database is unreachable, and a client-side timeout does not
+release it, so checking it every 15s strands roughly 240 threads an hour during an outage and
+eventually stops the server. The first phase is safe from that in nearly every case, because the
+server does not open port 8443 until it has reached the database. The exception is a database that
+goes down between the port opening and the server first being ready.
+
+#### Writing your own check
 
 A check against the port or the web root (for example `curl -kf https://localhost:8443`) is **not**
 equivalent, and not merely coarser. On the WebAdmin-only image it does not work at all: `public_html`
@@ -899,7 +932,7 @@ the initial channel deploy, so 8443 completes a TLS handshake and serves the web
 is still starting. A dependent container gated on a port check can therefore start during exactly
 the window in which the API will reject or mis-serve its calls.
 
-Three things to know if you write your own check against this endpoint:
+On a version before 27.1, three things to know if you check `/api/server/status` yourself:
 
 1. **It always returns HTTP 200**, with the status in the body, even when the server is
    UNAVAILABLE. `curl -f`, and any check that keys on the HTTP status — including a Kubernetes
@@ -913,10 +946,10 @@ Three things to know if you write your own check against this endpoint:
 
 | Knob | Default | Notes |
 |---|---|---|
-| `BL_HEALTH_URL` | derived from `https.port` | Point the probe elsewhere (plain HTTP, another port, a context path). Note it pins one path, so it also pins the phase. Otherwise `https.port` is read from `mirth.properties`, so `MP_HTTPS_PORT` is followed automatically. TLS verification is skipped only for a loopback host; for anything else set `BL_HEALTH_INSECURE=true` if the certificate is self-signed. |
-| `BL_HEALTH_ALWAYS_STATUS` | unset | `true` polls `/api/server/status` on every probe, restoring continuous engine-state reporting and the thread leak described above. |
+| `BL_HEALTH_URL` | derived from `https.port` | Point the probe elsewhere (plain HTTP, another port, a context path). The probe then reads that address as `/api/server/status` on every check, so do not pin one of the `/api/health/` addresses. Otherwise `https.port` is read from `mirth.properties`, so `MP_HTTPS_PORT` is followed automatically. TLS verification is skipped only for a loopback host; for anything else set `BL_HEALTH_INSECURE=true` if the certificate is self-signed. |
+| `BL_HEALTH_ALWAYS_STATUS` | unset | `true` keeps asking whether the server is ready after the first success, so health follows the database. Only for BridgeLink 27.1 or later; see above. |
 | `BL_HEALTH_MARKER` | `/tmp/.bridgelink-was-ready` | Where the first-ready marker is written. Container-local by design: a restart re-proves readiness from scratch. |
-| `--start-period` | `300s` | Covers a cold boot: database connect-with-retry, schema migration, extension migration and the startup deploy all precede status 0. Raise it for a large migration. |
+| `--start-period` | `300s` | Covers a cold boot: database connect-with-retry, schema migration, extension migration and the startup deploy all come before the server is ready. Raise it for a large migration. |
 | `--interval` / `--retries` | `15s` / `3` | Once the first check succeeds, three consecutive failures (~45s) mark the container unhealthy. |
 
 To disable it for a service, add `healthcheck: {disable: true}` in Compose, or run with
@@ -940,19 +973,26 @@ default**:
   `/api/server/status`. Liveness restarts the pod, and a restart does not fix a database outage. It
   needs nothing in the image, so it works against any published tag.
 * **startup** and **readiness** (`null` by default for one pod, opt-in) `exec` the same probe the `HEALTHCHECK`
-  uses, because they must distinguish *ready* from *still starting*, and only the response body says
-  which. They are off by default because that probe exists only in images built from this repo at or
-  after the change that added it, and any chart version can be installed against an older image tag
+  uses, which works with every BridgeLink version. They are off by default because that probe exists
+  only in images built from this repo at or after the change that added it, and any chart version can be installed against an older image tag
   — so a default assuming a newer image would restart-loop those installs.
   `values.yaml` carries the exact block to paste in, and the chart prints a reminder to verify your
   image when you enable them.
 
-Readiness checks the status only until the server has first been ready, like the `HEALTHCHECK`. After
-that, **a database outage does not take the pod out of the Service**. Setting
-`BL_HEALTH_ALWAYS_STATUS=true` makes readiness follow the database again, and leaks a server thread
-per probe during an outage; see [What it checks, and why not the port](#what-it-checks-and-why-not-the-port).
+What readiness does when the database goes down depends on the setup:
 
-That last path choice is not cosmetic. When the database becomes unreachable, `/api/server/status`
+* **In a cluster**, a pod that cannot reach its database leaves the Service, and comes back by itself
+  once the database does. It is not restarted. The chart sets `BL_HEALTH_ALWAYS_STATUS=true` for this.
+  The pods share one database, so when it is down all of them leave the Service.
+* **For one pod** with the same probe turned on, readiness is checked only until the first success, as in
+  the `HEALTHCHECK`, and the pod then stays in the Service. Set `BL_HEALTH_ALWAYS_STATUS=true` to
+  change that, on BridgeLink 27.1 or later.
+
+On 27.1 and later you can use the two addresses in probes of your own instead: an `httpGet` readiness
+probe on `/api/health/ready`, and a liveness probe on `/api/health/alive`, each with `scheme: HTTPS` and
+`timeoutSeconds: 5`. Never use Ready for liveness, which would restart the pod in every database outage.
+
+The liveness path is not cosmetic. When the database becomes unreachable, `/api/server/status`
 does not return `1` — it **blocks**, because computing the status opens a database connection.
 Measured on one server with its database stopped:
 
@@ -961,14 +1001,14 @@ Measured on one server with its database stopped:
 | `/api/server/version` | `200` in 73 ms |
 | `/api/server/status` | no response in 10 s |
 
-So a liveness probe pointed at `/api/server/status` times out and restarts the pod after
+A liveness probe pointed at `/api/server/status` times out and restarts the pod after
 `failureThreshold × periodSeconds` of *any* database outage. `/api/server/version` returns an
 in-memory value and needs no authentication, so it answers if and only if the JVM and Jetty are
 actually serving, which is what liveness should mean.
 
 Three gotchas if you write these yourself: exec probes default to `timeoutSeconds: 1`, which a cold
-JVM plus a TLS handshake will exceed; an `httpGet` probe needs the `X-Requested-With` header or it
-gets a 400; and any body-parsing check needs its own timeout, or a database outage hangs it
+JVM plus a TLS handshake will exceed; an `httpGet` probe of any address but the two health checks
+needs the `X-Requested-With` header or it gets a 400; and any body-parsing check needs its own timeout, or a database outage hangs it
 indefinitely. The kubelet does not verify the certificate on an HTTPS probe, so the self-signed
 keystore needs no special handling.
 
